@@ -1,0 +1,2 @@
+[05.09.2026 09:39:37] ERROR: Connection to primary server failed: java.net.SocketTimeoutException: Connect timed out
+[05.09.2026 09:39:47] ERROR: Connection to backup server failed: java.net.SocketTimeoutException: Connect timed out

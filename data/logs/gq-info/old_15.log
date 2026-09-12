@@ -1,0 +1,7 @@
+[03.09.2026 19:18:09] INFO: TinyLogger service initialized
+[03.09.2026 19:18:12] INFO: Loaded travel time table velocity model: 'ak135'
+[03.09.2026 19:18:12] INFO: Trying to connect to primary server...
+[03.09.2026 19:18:14] INFO: 最新版本：1.1.2
+[03.09.2026 19:18:14] INFO: Connection to primary server successful
+[03.09.2026 19:18:57] INFO: Jumped to event Earthquake{uuid=0f2c51d1-9ec3-4e51-9113-4e7c63dcf7e2, hypocenter=Hypocenter{lat=52.20091247558594, lon=-169.4148406982422, depth=0.0, depthFixed=false, origin=1788434239749, mag=6.050721168518066, maxPGA=13.11053388617279}, lastUpdate=1788434337061, createdAt=1788434295982, region='Fox Islands, Aleutian Islands, Alaska'}
+[03.09.2026 19:21:00] INFO: 滚动已禁用影院模式

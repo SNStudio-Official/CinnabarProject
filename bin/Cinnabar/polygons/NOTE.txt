@@ -1,0 +1,5 @@
+These maps are sourced from Natural Earth and are in the public domain, so you are free to use them in any way without attribution. Natural Earth shows de facto boundaries by default according to who controls the territory, versus de jure. Optional point-of-view (POV) variants are available for several dozen countries on their website.
+
+Site © 2023 Ash Kyd. Contribute on GitHub.. Or for something different, take a bike trip to Brisbane.
+
+https://geojson-maps.kyd.au/

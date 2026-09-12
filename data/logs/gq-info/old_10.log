@@ -1,0 +1,6 @@
+[31.08.2026 18:38:50] INFO: TinyLogger service initialized
+[31.08.2026 18:38:52] INFO: Sound volume configuration file does not exist yet. Sounds will have default volume.
+[31.08.2026 18:38:53] INFO: Loaded travel time table velocity model: 'ak135'
+[31.08.2026 18:38:53] INFO: Trying to connect to primary server...
+[31.08.2026 18:38:55] INFO: 最新版本：1.1.2
+[31.08.2026 18:38:55] INFO: Connection to primary server successful

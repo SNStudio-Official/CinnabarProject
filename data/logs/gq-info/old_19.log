@@ -1,0 +1,5 @@
+[05.09.2026 21:57:07] INFO: TinyLogger service initialized
+[05.09.2026 21:57:09] INFO: Loaded travel time table velocity model: 'ak135'
+[05.09.2026 21:57:10] INFO: Trying to connect to primary server...
+[05.09.2026 21:57:11] INFO: 最新版本：1.1.2
+[05.09.2026 21:57:11] INFO: Connection to primary server successful
