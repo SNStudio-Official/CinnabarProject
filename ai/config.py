@@ -14,6 +14,8 @@ AI_ROOT = Path(__file__).resolve().parent
 MODEL_DIR = AI_ROOT / "model_weights"
 RESULTS_DIR = AI_ROOT / "results"
 MODEL_JSON = MODEL_DIR / "epicenter_model.json"
+SELFCHECK_JSON = MODEL_DIR / "selfcheck_samples.json"
+GOLDEN_JSON = MODEL_DIR / "golden_vectors.json"
 TRAVEL_TABLE_NPY = AI_ROOT / "travel_table_cache.npy"
 # CENC 公开"地震速报目录"爬取结果(见 crawl_cenc.py),用于提供真实震中/深度分布
 CENC_CATALOG_CSV = AI_ROOT / "data" / "cenc_catalog.csv"
@@ -81,6 +83,16 @@ OUTLIER_RATIO = 0.10    # 离群到时(错误触发)的比例
 OUTLIER_BIAS_S = 10.0   # 离群到时的偏移幅度(秒)
 N_TRAIN = 150_000       # 训练样本数
 N_VAL = 25_000          # 验证样本数
+
+# ---------------------------------------------------------------------------
+# 评估切分(仅 --catalog 真实目录模式):按事件/区域留出,避免同一事件跨集合泄漏。
+# 旧版用 DATA_SEED / DATA_SEED+1 各自随机抽事件,训练集与验证集会重复抽到同一事件,
+# 指标偏乐观(18.1km);修正后训练集与各验证集事件互斥。
+# ---------------------------------------------------------------------------
+VAL_EVENT_RATIO = 0.10      # 随机留出的整事件比例(同分布、跨事件)
+VAL_REGION_RATIO = 0.15     # 随机留出的地理分块比例(跨区域分布)
+REGION_CELL_LAT_DEG = 30.0  # 区域分块的纬度跨度(度)
+REGION_CELL_LON_DEG = 60.0  # 区域分块的经度跨度(度)
 
 # ---------------------------------------------------------------------------
 # 训练

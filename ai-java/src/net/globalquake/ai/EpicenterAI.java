@@ -23,10 +23,14 @@ public final class EpicenterAI {
 
     private static final String MODEL_RESOURCE = "ai/epicenter_model.json";
 
+    /** 客户端支持的模型格式版本(与 ai/export.py 的 schema_version 对应)。 */
+    public static final int SCHEMA_VERSION = 1;
+
     private static volatile EpicenterAI instance;
     private static volatile Throwable loadError;
 
     // ---- 模型元信息 ----
+    public final int schemaVersion;
     public final String name;
     public final String version;
     public final String trainedAt;
@@ -57,8 +61,24 @@ public final class EpicenterAI {
     public final double valMeanKm;
     public final double valP90Km;
     public final double valMedianDepthKm;
+    /** 留出区域(跨分布)指标;旧模型 JSON 无此字段时为 -1 */
+    public final double valRegionsMedianKm;
+    public final double valRegionsMeanKm;
+    public final double valRegionsP90Km;
+    public final double valRegionsMedianDepthKm;
+    public final boolean hasValRegions;
+    /** 评估口径说明(同分布/跨分布的定义与旧口径由来) */
+    public final String metricsNotes;
+    /** 切分策略名,例如 event_holdout+region_holdout */
+    public final String splitStrategy;
 
     private EpicenterAI(JsonObject root) {
+        this.schemaVersion = root.has("schema_version") && !root.get("schema_version").isJsonNull()
+                ? root.get("schema_version").getAsInt() : -1;
+        if (this.schemaVersion != SCHEMA_VERSION) {
+            throw new IllegalStateException("不支持的模型格式: schema_version=" + this.schemaVersion
+                    + "(客户端支持 " + SCHEMA_VERSION + "),请用 ai/export.py 重新导出并部署到 bin/Cinnabar/ai/");
+        }
         JsonObject model = root.getAsJsonObject("model");
         this.name = str(model, "name", "EpicenterPredictorMLP");
         this.version = str(model, "version", "1.0.0");
@@ -108,8 +128,14 @@ public final class EpicenterAI {
         this.maxStations = sc.get("max_stations").getAsInt();
 
         double tm = -1, tmean = -1, tp90 = -1, vm = -1, vmean = -1, vp90 = -1, vmd = -1;
-        if (model.has("training")) {
-            JsonObject metrics = model.getAsJsonObject("training").getAsJsonObject("metrics");
+        double rm = -1, rmean = -1, rp90 = -1, rmd = -1;
+        boolean hasRegions = false;
+        String notes = "";
+        String splitName = "";
+        if (model.has("training") && model.get("training").isJsonObject()) {
+            JsonObject training = model.getAsJsonObject("training");
+            JsonObject metrics = training.has("metrics") && training.get("metrics").isJsonObject()
+                    ? training.getAsJsonObject("metrics") : null;
             if (metrics != null) {
                 if (metrics.has("train")) {
                     JsonObject tr = metrics.getAsJsonObject("train");
@@ -124,6 +150,18 @@ public final class EpicenterAI {
                     vp90 = d(va, "p90_km");
                     vmd = d(va, "median_depth_km");
                 }
+                if (metrics.has("val_regions")) {
+                    JsonObject vr = metrics.getAsJsonObject("val_regions");
+                    rm = d(vr, "median_km");
+                    rmean = d(vr, "mean_km");
+                    rp90 = d(vr, "p90_km");
+                    rmd = d(vr, "median_depth_km");
+                    hasRegions = rm >= 0;
+                }
+            }
+            notes = str(training, "notes", "");
+            if (training.has("split") && training.get("split").isJsonObject()) {
+                splitName = str(training.getAsJsonObject("split"), "strategy", "");
             }
         }
         this.trainMedianKm = tm;
@@ -133,6 +171,13 @@ public final class EpicenterAI {
         this.valMeanKm = vmean;
         this.valP90Km = vp90;
         this.valMedianDepthKm = vmd;
+        this.valRegionsMedianKm = rm;
+        this.valRegionsMeanKm = rmean;
+        this.valRegionsP90Km = rp90;
+        this.valRegionsMedianDepthKm = rmd;
+        this.hasValRegions = hasRegions;
+        this.metricsNotes = notes;
+        this.splitStrategy = splitName;
     }
 
     /** 加载模型(单例)。失败时返回 null,可通过 {@link #error()} 查看异常。 */
@@ -181,12 +226,25 @@ public final class EpicenterAI {
      * @return 长度为 {@link #outputDim} 的归一化输出 [东向偏移, 北向偏移, 深度]
      */
     public double[] forward(double[] x) {
+        double[][] acts = forwardLayers(x);
+        return acts[acts.length - 1];
+    }
+
+    /**
+     * 逐层前向,返回每一层的激活值(包含输入层与输出层),供金标准逐层比对。
+     *
+     * @param x 长度为 {@link #inputDim} 的归一化特征向量
+     * @return {@code [输入, 隐藏层1, ..., 输出]},长度为层数+1
+     */
+    public double[][] forwardLayers(double[] x) {
         if (x == null || x.length != inputDim) {
             throw new IllegalArgumentException("特征维度不符: 期望 " + inputDim
                     + ", 实际 " + (x == null ? "null" : x.length));
         }
-        double[] h = x;
         int layers = weights.length;
+        double[][] acts = new double[layers + 1][];
+        acts[0] = x.clone();
+        double[] h = acts[0];
         for (int l = 0; l < layers; l++) {
             double[][] w = weights[l];      // [in][out]
             double[] b = biases[l];         // [out]
@@ -212,8 +270,9 @@ public final class EpicenterAI {
                 next[j] = v;
             }
             h = next;
+            acts[l + 1] = h;
         }
-        return h;
+        return acts;
     }
 
     /** 网络结构的可读描述,例如 "36-96-96-3"。 */

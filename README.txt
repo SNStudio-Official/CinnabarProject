@@ -53,13 +53,26 @@
 ## AI 震中预测引擎（新增）
 
 - 模型：Python 训练的 MLP 前馈网络（36-96-96-3，13155 参数，ReLU），输入为 12 个台站的东向/北向偏移与相对到时差（归一化），输出震中东向偏移、北向偏移与深度；权重由 ai/export.py 导出，Java 端（net.globalquake.ai.EpicenterAI）实现一致推理。
-- 权重与自检样本：Python 端写入 ai/model_weights/epicenter_model.json 与 ai/model_weights/selfcheck_samples.json，Java 端从 classpath 资源 bin/Cinnabar/ai/ 下同名文件读取；导出后需要把这两个文件复制到 bin/Cinnabar/ai/（两份内容应完全一致）。
+- 权重与自检样本：Python 端写入 ai/model_weights/{epicenter_model,selfcheck_samples,golden_vectors}.json，Java 端从 classpath 资源 bin/Cinnabar/ai/ 下同名文件读取；导出后需要把这三个文件复制到 bin/Cinnabar/ai/。
 - 训练数据：CENC 公开地震速报目录（data.earthquake.cn 的"最新地震"报表，共 16309 条全球 M3+ 事件，深度 ≤200km 的 15914 条），用真实震中/深度分布做标签、走时模型合成台站到时。爬虫脚本 ai/crawl_cenc.py 抓取目录到 ai/data/cenc_catalog.csv，训练命令 `python3 train.py --catalog data/cenc_catalog.csv`（不加 --catalog 则用原有合成数据）。
-- 训练精度：验证集震中误差中位 18.1km（均值 26.7km，P90 53.0km），深度误差中位 11.5km。
-- 精度自检：bin/Cinnabar/ai/selfcheck_samples.json（源文件 ai/model_weights/selfcheck_samples.json）含 1500 个独立样本及 Python 基准误差（震中中位约 50km）；Java 端启动时后台自检，与 Python 基准一致（偏差约 0.00km）。
+- 评估口径（v0.1 修正）：训练/验证改为按事件与区域留出（同一事件不会同时出现在训练与验证集），输出三档指标：
+  - 训练集（同分布，事件可重复，仅作拟合参考）：震中中位 17.6km，P90 51.1km；
+  - 验证集（留出事件，同分布、事件互斥）：中位 17.9km，P90 53.4km，深度中位 8.8km；
+  - 留出区域（跨区域分布，留出 10/33 个地理分块）：中位 17.9km，P90 52.9km，深度中位 9.9km。
+  旧口径的验证集 18.1km 因训练/验证抽到同一事件（事件级泄漏）而偏乐观，修正后同分布泛化数字为 17.9km；
+  由于输入只用台站相对位置与到时差（平移不变），区域留出与事件留出接近，真正的跨分布退化体现在合成自检分布上。
+- 跨分布参考：ai/model_weights/selfcheck_samples.json 为独立合成分布（1500 条，未参与训练），震中中位 48.9km、均值 87.6km、
+  P90 223.7km、P99 476.5km，深度中位 81.9km（修正前同类数字 49.8km）。该分布深度按 0-200km 均匀采样、明显比真实目录（多为浅源）更难，
+  因此 48.9km 与 17.9km 属不同口径，不可混用或对外承诺。
+- 一致性硬化：模型 JSON 带 schema_version（Java 端加载时校验，不匹配即失败）；自检逐样本比较 Java 与 Python 的归一化输出偏差
+  |Δout|max（阈值 1e-5）与震中误差偏差 |Δerr|max（阈值 0.002km），并用 golden_vectors.json 的 6 条固定向量逐层比对
+  （rtol 1e-5、atol 1e-6，报告"容差占用率"）；样本与金标准文件携带模型指纹（trained_at/n_params/input_dim）与缩放系数，
+  与当前模型不符会直接报错，避免"权重换了、样本没换"的静默不一致。
+- 精度自检：Java 端启动时后台运行，结果写入 AI 信息窗口与地图状态条（逐样本最大偏差、分位数、逐层金标准）。
 - 启动入口：run.sh 改为启动 net.globalquake.ai.AILauncher，其后台加载 AI 并包装启动原始主类 net.globalquake.client.main.Main，原程序逻辑不变。
-- AI 信息窗口：主窗口出现后按"启动时显示"开关自动弹出（位于主窗口右侧），展示模型结构、训练精度、Java 自检结果、震中/深度误差分布直方图、加权融合系数滑块与显示开关。
+- AI 信息窗口：主窗口出现后按"启动时显示"开关自动弹出（位于主窗口右侧），展示模型结构、三档评估指标、Java 自检结果、震中/深度误差分布直方图、加权融合系数滑块与显示开关；结构与参数量等数字全部读自模型元信息，不硬编码。
 - 地图状态条：主窗口右下角、时间文字正上方的精简 overlay，显示引擎状态、自检中位误差与融合权重。
+- 演示状态说明：当前 AI 仅用于离线展示与自检，未接入实时台站到时、不参与实际定位；信息窗口标题/页脚与地图状态条均标注"离线演示 · 未接入实时数据"。
 - 显示开关：三处联动——"选项"菜单中的"AI 震中预测窗口 / 地图 AI 状态条"勾选项、AI 信息窗口内的复选框，均持久化到 data/ai.properties（weight_ai / show_window_at_startup / show_overlay）。
 - 关于加权融合：震中定位在服务器端完成，客户端无法取得台站到时，故融合系数当前为展示与服务器端融合预留参数。
 - 源码位于 ai-java/src/net/globalquake/ai/，编译产物位于 bin/Cinnabar/net/globalquake/ai/。
@@ -82,9 +95,15 @@ javac -encoding UTF-8 -cp "bin/Cinnabar:libs/*" -d bin/Cinnabar ai-java/src/net/
 Python 侧在 ai/ 目录下执行，依赖见 ai/requirements.txt（numpy 必需，Pillow 仅 build_icons.py 需要）：
 
 ```bash
-python3 train.py --catalog data/cenc_catalog.csv   # 训练并导出权重
-python3 export_selfcheck.py                        # 导出 Java 自检样本
+python3 train.py --catalog data/cenc_catalog.csv   # 训练并导出权重(含三档指标)
+python3 export_selfcheck.py                        # 导出 Java 自检样本(逐样本基准)
+python3 export_golden.py                           # 导出逐层金标准向量
 ```
 
-任何影响特征、归一化或权重的改动，都必须重新运行 export_selfcheck.py 并把两个 JSON
-复制到 bin/Cinnabar/ai/，再用 Java 端自检核对偏差（历史基准偏差约 0.00km）。
+任何影响特征、归一化或权重的改动，都必须依次重跑上面三步，并把
+epicenter_model.json / selfcheck_samples.json / golden_vectors.json 三个文件复制到 bin/Cinnabar/ai/；
+Java 端自检会逐样本比对 |Δout|max 与 |Δerr|max，并逐层比对金标准（容差占用率 <= 1 才算通过）。
+
+部署说明：仓库内 bin/Cinnabar/ai/ 目前仍是修正前的生成资产（schema 1 样本、无金标准文件），
+因此默认运行走"旧格式兼容"路径，信息窗口会标注旧口径；把上面三个 JSON 复制到 bin/Cinnabar/ai/ 后，
+界面自动切换为三档指标与逐样本/逐层自检。复制属于部署动作，权重本身仍只由 export*.py 生成。

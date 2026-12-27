@@ -63,6 +63,8 @@ public final class AIInfoWindow extends JFrame {
     private final JLabel modelInfo = new JLabel("<html></html>");
     private final JLabel trainInfo = new JLabel("<html></html>");
     private final JLabel selfCheckInfo = new JLabel("<html></html>");
+    private final JLabel footer = new JLabel(" ", SwingConstants.CENTER);
+    private TitledBorder histBorder;
     private final JSlider weightSlider = new JSlider(0, 100, 50);
     private final JLabel weightLabel = new JLabel(" ");
     private final JCheckBox chkWindow = new JCheckBox("启动时显示本窗口");
@@ -73,7 +75,7 @@ public final class AIInfoWindow extends JFrame {
     private final Timer timer = new Timer(800, e -> refresh());
 
     public AIInfoWindow() {
-        super("Cinnabar AI — 震中预测引擎");
+        super("Cinnabar AI — 震中预测引擎（离线演示）");
         setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
         buildUi();
         wireEvents();
@@ -129,11 +131,7 @@ public final class AIInfoWindow extends JFrame {
 
         root.add(center, BorderLayout.CENTER);
 
-        // ---- 底部页脚 ----
-        JLabel footer = new JLabel(
-                "<html><center>Cinnabar 震中预测引擎  v1.0"
-                        + "<br><span style='color:#6e7a90'>三层神经网络（36-96-96-3）· 13 155 个参数 · 纯 Java2D 渲染</span></center></html>",
-                SwingConstants.CENTER);
+        // ---- 底部页脚(内容由 refresh 按模型元信息生成,不硬编码结构/参数量) ----
         footer.setForeground(DIM);
         footer.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 10));
         footer.setBorder(new EmptyBorder(8, 0, 0, 0));
@@ -179,11 +177,10 @@ public final class AIInfoWindow extends JFrame {
     private JPanel buildHistogramSection() {
         JPanel p = new JPanel(new GridLayout(1, 2, 6, 0));
         p.setBackground(PANEL);
-        p.setBorder(BorderFactory.createCompoundBorder(
-                new EmptyBorder(2, 2, 2, 2),
-                new TitledBorder(BorderFactory.createLineBorder(PANEL_EDGE),
-                        "◆ 自检误差分布（1 500 样本）", TitledBorder.LEFT, TitledBorder.TOP,
-                        new Font(Font.SANS_SERIF, Font.BOLD, 12), ACCENT)));
+        histBorder = new TitledBorder(BorderFactory.createLineBorder(PANEL_EDGE),
+                "◆ 自检误差分布", TitledBorder.LEFT, TitledBorder.TOP,
+                new Font(Font.SANS_SERIF, Font.BOLD, 12), ACCENT);
+        p.setBorder(BorderFactory.createCompoundBorder(new EmptyBorder(2, 2, 2, 2), histBorder));
         histEpicenter.setBackground(PANEL);
         histDepth.setBackground(PANEL);
         p.add(histEpicenter);
@@ -306,16 +303,23 @@ public final class AIInfoWindow extends JFrame {
                     String.format("%,d", ai.nParams), ai.activation,
                     ai.inputDim, ai.maxStations, ai.trainedAt));
 
-            // 训练精度：每行一个数据集；中位加粗+柔色，均值/P90 暗色
-            trainInfo.setText(String.format(
-                    "<html>"
-                            + "<span style='color:%s'>训练集</span> &nbsp; %s<br>"
-                            + "<span style='color:%s'>验证集</span> &nbsp; %s<br>"
-                            + "<span style='color:%s'>深度误差</span> &nbsp; %s"
-                            + "</html>",
-                    C_DIM, statRow(ai.trainMedianKm, ai.trainMeanKm, ai.trainP90Km),
-                    C_DIM, statRow(ai.valMedianKm, ai.valMeanKm, ai.valP90Km),
-                    C_DIM, statRow(ai.valMedianDepthKm, Double.NaN, Double.NaN, Double.NaN, false)));
+            // 训练精度:按评估口径分行(同分布 / 留出事件 / 跨分布),数字全部来自模型元信息
+            boolean hasSplit = ai.splitStrategy != null && !ai.splitStrategy.isEmpty();
+            StringBuilder trainHtml = new StringBuilder("<html>");
+            trainHtml.append(row("训练集(同分布·事件可重复)",
+                    statRow(ai.trainMedianKm, ai.trainMeanKm, ai.trainP90Km)));
+            trainHtml.append(row(hasSplit ? "验证集(留出事件)" : "验证集(旧口径·含事件重复)",
+                    statRow(ai.valMedianKm, ai.valMeanKm, ai.valP90Km, ai.valMedianDepthKm)));
+            if (ai.hasValRegions) {
+                trainHtml.append(row("留出区域(跨分布)",
+                        statRow(ai.valRegionsMedianKm, ai.valRegionsMeanKm, ai.valRegionsP90Km,
+                                ai.valRegionsMedianDepthKm)));
+            }
+            trainHtml.append("<span style='color:").append(C_DIM)
+                    .append(hasSplit
+                            ? "'>同分布指标含事件重复;跨分布请参考留出区域与自检样本</span></html>"
+                            : "'>旧口径模型(未按事件留出),跨分布请参考自检样本</span></html>");
+            trainInfo.setText(trainHtml.toString());
         } else {
             String err = mgr.error() == null ? "模型文件缺失" : String.valueOf(mgr.error().getMessage());
             modelInfo.setText("<html><span style='color:" + C_ERR + "'>模型未加载：</span> " + err + "</html>");
@@ -327,28 +331,65 @@ public final class AIInfoWindow extends JFrame {
             selfCheckInfo.setText("<html><span style='color:" + C_WARN + "'>正在独立样本集上运行 Java 推理…</span></html>");
         } else {
             String statusColor = sc.ok ? C_OK : C_ERR;
-            String status = sc.ok ? "通过 ✓" : "偏差过大 ✗";
+            String status = sc.ok ? "通过 ✓" : "未通过 ✗";
+            String judge = sc.perSample
+                    ? String.format("逐样本 |Δout|max %.2e(限 %.0e) · |Δerr|max %.4f km(限 %.3f)",
+                            sc.maxOutDelta, SelfCheck.OUT_ABS_TOL, sc.maxErrDeltaKm, SelfCheck.ERR_DELTA_TOL_KM)
+                    : String.format("旧格式样本(无逐样本输出),仅中位校验 Δ=%.2f km", sc.medianDeltaKm());
+            String golden;
+            if (sc.goldenSkipped) {
+                golden = "逐层金标准:未部署(已跳过)";
+            } else if (sc.goldenOk) {
+                golden = String.format("逐层金标准:%d 条通过(容差占用 %.2f)",
+                        sc.goldenVectors, sc.goldenMaxTolRatio);
+            } else {
+                golden = "逐层金标准:未通过";
+            }
             selfCheckInfo.setText(String.format(
                     "<html>状态：<b style='color:%s'>%s</b> &nbsp; "
                             + "<span style='color:%s'>样本 %s · 耗时 %d ms</span><br>"
-                            + "<span style='color:%s'>Java 实测</span> &nbsp;%s<br>"
-                            + "<span style='color:%s'>Python 基准</span> %s<br>"
-                            + "<span style='color:%s'>%s</span></html>",
+                            + "<span style='color:%s'>Java</span> 中位 <b>%.1f</b> / 均值 %.1f / P90 %.1f / P99 %s / 深度 %.1f km<br>"
+                            + "<span style='color:%s'>Python</span> 中位 <b>%.1f</b> / 均值 %.1f / P90 %.1f / P99 %s / 深度 %.1f km<br>"
+                            + "<span style='color:%s'>%s<br>%s</span></html>",
                     statusColor, status,
                     C_DIM, String.format("%,d", sc.n), sc.elapsedMs,
-                    C_DIM, statRow(sc.javaMedianKm, sc.javaMeanKm, sc.javaP90Km, sc.javaMedianDepthKm),
-                    C_DIM, statRow(sc.pyMedianKm, sc.pyMeanKm, sc.pyP90Km, sc.pyMedianDepthKm),
-                    C_DIM, sc.message));
+                    C_DIM, sc.javaMedianKm, sc.javaMeanKm, sc.javaP90Km, km1(sc.javaP99Km), sc.javaMedianDepthKm,
+                    C_DIM, sc.pyMedianKm, sc.pyMeanKm, sc.pyP90Km, km1(sc.pyP99Km), sc.pyMedianDepthKm,
+                    C_DIM, judge, golden));
         }
 
         if (sc != null && sc.epicenterHistogram != null) {
             histEpicenter.setData(sc.epicenterHistogram, sc.javaMedianKm);
             histDepth.setData(sc.depthHistogram, sc.javaMedianDepthKm);
+            if (histBorder != null) {
+                histBorder.setTitle("◆ 自检误差分布（" + String.format("%,d", sc.n) + " 样本）");
+            }
         }
 
+        updateFooter(ai);
         updateWeightLabel();
         chkWindow.setSelected(mgr.showWindowAtStartup());
         chkOverlay.setSelected(mgr.showOverlay());
+    }
+
+    /** 页脚:结构与参数量取自模型元信息,并明确标注离线演示状态。 */
+    private void updateFooter(EpicenterAI ai) {
+        String structure = ai == null
+                ? "模型未加载"
+                : String.format("v%s · %s · %s 个参数", ai.version, ai.architecture(),
+                        String.format("%,d", ai.nParams));
+        footer.setText("<html><center>离线演示 · 未接入实时数据（震中定位仍在服务器端）"
+                + "<br><span style='color:#6e7a90'>" + structure + " · 纯 Java2D 渲染</span></center></html>");
+    }
+
+    /** 训练指标行:标签 + 统计值 + 换行。 */
+    private static String row(String label, String stats) {
+        return "<span style='color:" + C_DIM + "'>" + label + "</span> &nbsp; " + stats + "<br>";
+    }
+
+    /** 负值表示该项缺失(旧格式样本没有 P99 基准),显示为 —。 */
+    private static String km1(double v) {
+        return v < 0 ? "—" : String.format("%.1f", v);
     }
 
     /**

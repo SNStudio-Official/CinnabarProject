@@ -27,7 +27,11 @@ from config import (
     OUTLIER_BIAS_S,
     OUTLIER_RATIO,
     PICK_NOISE_S,
+    REGION_CELL_LAT_DEG,
+    REGION_CELL_LON_DEG,
     STATION_NETWORK_RADIUS_KM,
+    VAL_EVENT_RATIO,
+    VAL_REGION_RATIO,
 )
 from traveltime import great_circle_deg, p_wave_travel_time
 
@@ -125,6 +129,89 @@ def load_cenc_catalog(path=CENC_CATALOG_CSV, min_depth: float = 0.0,
                 continue
             events.append((float(row["latitude"]), float(row["longitude"]), depth))
     return events
+
+
+def region_cell(lat: float, lon: float) -> tuple[int, int]:
+    """粗粒度地理分块编号(默认 30°×60°),用于"留出区域"跨分布评估。"""
+    return (int((lat + 90.0) // REGION_CELL_LAT_DEG),
+            int((lon + 180.0) // REGION_CELL_LON_DEG))
+
+
+def split_catalog(catalog: list[tuple[float, float, float]],
+                  event_val_ratio: float = VAL_EVENT_RATIO,
+                  region_val_ratio: float = VAL_REGION_RATIO,
+                  min_cell_events: int = 30,
+                  seed: int = DATA_SEED) -> tuple[
+                      list[tuple[float, float, float]],
+                      list[tuple[float, float, float]],
+                      list[tuple[float, float, float]],
+                      dict]:
+    """按事件/区域留出切分真实目录,避免同一事件同时出现在训练与验证集。
+
+    返回 (train, val_events, val_regions, info):
+    - val_events:随机留出的整事件(训练集中不再出现),用于"同分布、跨事件"评估;
+    - val_regions:随机留出的若干地理分块内的其余事件,用于"跨区域分布"评估;
+    - 同一事件只归属一个集合(事件留出优先)。
+
+    区域块按事件数加权选取:只挑事件数 >= min_cell_events 且不超过总事件数 5% 的块,
+    避免留出"只有几条事件"的稀疏块,也避免一次性砍掉某个高密度块造成训练集骤减。
+    """
+    if len(catalog) < 50:
+        raise ValueError(f"真实地震目录过小({len(catalog)} 条),无法做事件级切分")
+    rng = np.random.default_rng(seed + 7919)
+    n = len(catalog)
+
+    n_val_events = max(1, int(round(n * event_val_ratio)))
+    order = rng.permutation(n)
+    is_val_event = np.zeros(n, dtype=bool)
+    is_val_event[order[:n_val_events]] = True
+
+    # 区域留出:在"非事件留出"的事件上统计分块密度
+    cell_counts: dict[tuple[int, int], int] = {}
+    for i in order[n_val_events:]:
+        cell = region_cell(catalog[i][0], catalog[i][1])
+        cell_counts[cell] = cell_counts.get(cell, 0) + 1
+    max_cell_events = max(200, int(round(n * 0.05)))
+    eligible = [c for c, k in cell_counts.items() if min_cell_events <= k <= max_cell_events]
+    rng.shuffle(eligible)
+    target = int(round(n * region_val_ratio))
+    region_cells: set[tuple[int, int]] = set()
+    held = 0
+    for cell in eligible:
+        region_cells.add(cell)
+        held += cell_counts[cell]
+        if held >= target:
+            break
+    if held < target:
+        raise ValueError("可用于留出的区域块不足,请调小 region_val_ratio")
+
+    train: list[tuple[float, float, float]] = []
+    val_events: list[tuple[float, float, float]] = []
+    val_regions: list[tuple[float, float, float]] = []
+    for i, ev in enumerate(catalog):
+        if is_val_event[i]:
+            val_events.append(ev)
+        elif region_cell(ev[0], ev[1]) in region_cells:
+            val_regions.append(ev)
+        else:
+            train.append(ev)
+
+    if not train or not val_events or not val_regions:
+        raise ValueError("切分后存在空集合,请调整 VAL_EVENT_RATIO / VAL_REGION_RATIO")
+
+    info = {
+        "strategy": "event_holdout+region_holdout",
+        "events_total": n,
+        "events_train": len(train),
+        "events_val": len(val_events),
+        "events_val_region": len(val_regions),
+        "event_val_ratio": event_val_ratio,
+        "region_val_ratio": region_val_ratio,
+        "region_cells_total": len(cell_counts),
+        "region_cells_held_out": len(region_cells),
+        "seed": seed,
+    }
+    return train, val_events, val_regions, info
 
 
 class RealCatalogGenerator:

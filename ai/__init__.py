@@ -9,6 +9,7 @@
 - train.py             训练入口
 - export.py            权重导出为 Java 可读 JSON
 - export_selfcheck.py  导出自检样本与 Python 基准误差(供 Java 启动时自检)
+- export_golden.py     导出逐层金标准向量(供 Python↔Java 逐层比对)
 - crawl_cenc.py        抓取 CENC 地震目录(提供真实震中/深度分布)
 - build_icons.py       生成品牌图标(额外依赖 Pillow)
 

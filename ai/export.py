@@ -21,7 +21,14 @@
       "km_per_deg_lon": 111.320
     },
     "weights": [...], "biases": [...],
-    "training": {...}
+    "training": {
+      "metrics": {                  # train=同分布(事件可重复) / val=留出事件 / val_regions=跨分布
+        "train": {...}, "val": {...}, "val_regions": {...}
+      },
+      "split": {...},               # 事件/区域留出的切分信息
+      "notes": "...",               # 口径说明(含旧口径 18.1/49.8km 的由来)
+      "history": {...}
+    }
   }
 }
 
@@ -41,7 +48,8 @@ import config
 from model import MLP
 
 
-def export_model(model: MLP, metrics=None, history=None, n_params: int = 0) -> str:
+def export_model(model: MLP, metrics=None, history=None, n_params: int = 0,
+                 split=None, notes: str = "") -> str:
     config.MODEL_DIR.mkdir(parents=True, exist_ok=True)
     data = {
         "schema_version": 1,
@@ -67,6 +75,8 @@ def export_model(model: MLP, metrics=None, history=None, n_params: int = 0) -> s
             "biases": [b.tolist() for b in model.b],
             "training": {
                 "metrics": metrics or {},
+                "split": split or {},
+                "notes": notes,
                 "history": {k: v for k, v in (history or {}).items()},
             },
         },

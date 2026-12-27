@@ -53,7 +53,7 @@ public final class AIOverlay {
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
             int w = 232;
-            int h = 92;
+            int h = 108;
             int x;
             int y;
             if (mapBounds != null && mapBounds.width > w + 24 && mapBounds.height > h + 60) {
@@ -79,7 +79,7 @@ public final class AIOverlay {
             int ty = y + 20;
             g.setFont(TITLE_FONT);
             g.setColor(TITLE);
-            g.drawString("◆  AI 震中预测引擎", tx, ty);
+            g.drawString("◆  AI 震中预测引擎 · 演示", tx, ty);
 
             AIManager.State state = mgr.state();
             Color dot;
@@ -118,6 +118,10 @@ public final class AIOverlay {
                     Math.round((float) (mgr.weightAlgo() * 100)));
             g.setColor(DIM);
             g.drawString(line3, tx, ty + 62);
+
+            // 演示态标注:避免误以为已接入实时台站数据/参与实际定位
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 10));
+            g.drawString("离线演示 · 未接入实时数据", tx, ty + 82);
 
             g.dispose();
         } catch (Throwable ignored) {
