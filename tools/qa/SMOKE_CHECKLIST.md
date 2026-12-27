@@ -21,9 +21,10 @@
 | `qa_env_check.py` | Java/Python/numpy、关键资产、jar、编译产物、data 可写性 | `python3 tools/qa/qa_env_check.py` | 0 通过 / 1 失败 |
 | `qa_assets_check.py` | CSV 表头、GeoJSON、字体内部名、走时表、AI JSON 一致性 | `python3 tools/qa/qa_assets_check.py` | 0 通过 / 1 失败 |
 | `qa_ai_selfcheck.py` | 复算 `ai/export_selfcheck.py` 并与仓库基准比对 | `python3 tools/qa/qa_ai_selfcheck.py` | 0 通过 / 1 失败 / 2 缺依赖未实测 |
+| `qa_v01_check.py` | v0.1 专项：事件级切分、指标格式、schema/金标准、UI 标注、run.sh 门槛（动态探针需 numpy） | `python3 tools/qa/qa_v01_check.py` | 0 通过 / 1 失败 |
 | `qa_log_scan.py` | 扫描 `data/logs` 最新日志，区分离线网络异常与真实异常 | `python3 tools/qa/qa_log_scan.py` | 0 通过 / 1 可疑 / 2 无日志 |
 
-建议顺序：`qa_env_check` → `qa_assets_check` → `qa_ai_selfcheck` → 启动程序 → 手工界面项 → `qa_log_scan`。
+建议顺序：`qa_env_check` → `qa_assets_check` → `qa_ai_selfcheck` → `qa_v01_check` → 启动程序 → 手工界面项 → `qa_log_scan`。
 所有命令均在**仓库根目录**执行。`qa_*` 脚本支持 `--repo <路径>` 指向其他检出目录。
 若使用虚拟环境提供 numpy，请用同一个解释器运行环境检查与 AI 自检（例如 `/path/to/.venv/bin/python tools/qa/qa_env_check.py`），否则环境检查会按系统 Python 报告 numpy 缺失。
 
@@ -167,6 +168,51 @@ python3 tools/qa/qa_ai_selfcheck.py --python /path/to/venv/bin/python
 
 ---
 
+## 9. v0.1 专项验收（评估口径 / 一致性硬化 / UI 标注）
+
+> 命令：`python3 tools/qa/qa_v01_check.py`（细节与 patch 应用流程见 [V01_ACCEPTANCE.md](V01_ACCEPTANCE.md)）。
+> 设计前提：事件级切分、逐样本金标准、UI 演示态标注是**新增交付物**，缺失即判失败，不以“旧版本来就这样”放行。
+
+| # | 检查项 | 判定标准 | 结果 |
+| --- | --- | --- | --- |
+| 9.1 | 事件级切分（代码静态） | `ai/*.py` 出现事件标识/按事件切分逻辑；仅缺关键字记警告，由 9.2/9.3 佐证 |  |
+| 9.2 | 事件级切分（动态探针） | 小样本生成后 train/val 事件 ID 集合无交集；无法暴露事件 ID 记警告并人工核对 |  |
+| 9.3 | 事件级指标信息 | `ai/results/*.json` 含事件级字段（如 `split_unit=event`、`n_train_events`/`n_val_events`） |  |
+| 9.4 | 指标格式 | train/val 块含 `median_km/mean_km/p90_km`，数值且 median≤p90 |  |
+| 9.5 | schema_version | 模型、自检样本、金标准三者版本一致 |  |
+| 9.6 | 金标准逐样本 | 独立 golden 文件或 selfcheck 样本内 `out/expected/y`；逐样本最大归一化偏差 ≤1e-5 |  |
+| 9.7 | selfcheck 聚合复算 | 纯 Python 逐样本前向，五项指标与仓库基线偏差 ≤0.5km |  |
+| 9.8 | Java schema/维度校验（静态） | 源码读取 schema_version；校验 x 维度与首层权重维度；无 `k < x.length && k < xArr.size()` 静默截断 |  |
+| 9.9 | Java 自检实跑 | Java 22+ 环境自动编译 harness 运行 `SelfCheck.run()`；`ok=true` 且 Java/Python 中位偏差 ≤3km；无 Java 记未验证 |  |
+| 9.10 | UI 精度数字 | AI 界面字面量中无 `xx.x km` 或历史基准数字（18.1/49.83 等） |  |
+| 9.11 | UI 动态绑定 | 界面引用 architecture()/nParams/trainMedianKm/javaMedianKm/sc.* 等模型/自检字段 |  |
+| 9.12 | UI 结构/参数/样本数 | 写死的 36-96-96-3、13 155、1 500 记为警告，建议改为动态 |  |
+| 9.13 | 演示态标注（源码） | AI 界面存在同时含“演示”与“未接入/非实时/模拟”的可见文案 |  |
+| 9.14 | 演示态标注（编译产物） | AI 界面 class 已包含该文案（防止源码改了未重编译） |  |
+| 9.15 | run.sh 门槛 | 已校验 Java 22+（或按 class 版本动态判断），不再放行 17–21 |  |
+
+**v0.1 完整验收命令序列（仓库根目录）：**
+
+```bash
+# 0) 前置：干净克隆 + 已应用 patch（见 V01_ACCEPTANCE.md）
+git status --short && git rev-parse HEAD
+
+# 1) 若 patch 改了 ai-java 源码，先重编译（必须 Java 22+）
+javac -cp 'libs/*' -d bin/Cinnabar ai-java/src/net/globalquake/ai/*.java
+
+# 2) 自动检查
+python3 tools/qa/qa_env_check.py
+python3 tools/qa/qa_assets_check.py
+python3 tools/qa/qa_ai_selfcheck.py --python .venv/bin/python   # 无 numpy 可省略 --python
+python3 tools/qa/qa_v01_check.py --python .venv/bin/python      # 无 numpy 时改用 python3；无 Java 会跳过 9.9
+python3 tools/qa/qa_log_scan.py
+
+# 3) GUI 手工项（启动、地图、菜单、AI 窗口、演示态文案）见第 3 节
+./run.sh
+```
+
+---
+
 ## 附录 A：本次核查发现的已知问题（交开发/仓库管理员）
 
 | # | 问题 | 证据 | 级别 | 建议 |
@@ -185,12 +231,13 @@ python3 tools/qa/qa_ai_selfcheck.py --python /path/to/venv/bin/python
 - `qa_assets_check.py`：18 项通过、1 项警告（`version.properties` 占位符），覆盖 CSV 147,043 行、10 个 GeoJSON、2 个字体、走时表、AI 模型/样本、部署副本一致性。
 - `qa_ai_selfcheck.py`：在临时虚拟环境（numpy 2.5.3）中真实运行 `export_selfcheck.py`，复算 1,500 条样本与仓库基线最大偏差 **0.000025km**；临时目录运行，未改动仓库资产。
 - `qa_log_scan.py`：扫描当前 `gq-info/latest.log` + `gq-errors/latest.log` 共 413 行，仅离线网络异常（域名解析 163、超时 102、服务器断开 4），无其它异常。
+- `qa_v01_check.py`：当前基线按设计判 **6 项失败**（事件级指标信息、金标准逐样本、Java schema、Java 维度、演示态源码、run.sh 门槛）；在最小模拟 patch 树上验证 15 项通过（含事件重叠探针、golden 逐样本 50 条、class 新鲜度、演示态文案、Java 22 门槛），并把重叠事件/缺金标准等缺陷正确判失败。
 - 负向验证：伪造 Java 17/22 版本（17 正确判失败、22 通过）；篡改 CSV 表头、字体期望家族名、模型 `hidden_sizes`、损坏 GeoJSON、植入 `UnsupportedClassVersionError` 日志、收紧 AI 容差，均能被脚本判失败。
 
 **未实测（环境受限，需在目标机补测）：**
 
 - GUI 启动冒烟（3.1–3.14）：本沙箱无图形界面，未运行 `./run.sh`。
-- Java 端自检（3.10）：本沙箱无 Java 运行时，未执行 `SelfCheck`。
+- Java 端自检（3.10）：本沙箱无 Java 运行时，未执行 `SelfCheck`；`qa_v01_check.py` 的 Java harness（9.9）同样未实测。
 - 在线网络行为（服务器连接成功后的数据流、预警）：沙箱离线。
 - `run.sh` 实际启动链路：仅静态检查，未执行。
 
