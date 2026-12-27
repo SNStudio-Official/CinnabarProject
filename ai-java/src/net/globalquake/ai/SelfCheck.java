@@ -93,8 +93,13 @@ public final class SelfCheck {
             for (int i = 0; i < n; i++) {
                 JsonObject s = samples.get(i).getAsJsonObject();
                 JsonArray xArr = s.getAsJsonArray("x");
+                // 严格校验:不允许静默补零/截断,否则 forwardLayers 的维度校验会被绕过
+                if (xArr == null || xArr.size() != ai.inputDim) {
+                    return SelfCheckResult.failed("样本 #" + i + " 特征维度不符: 期望 " + ai.inputDim
+                            + ", 实际 " + (xArr == null ? "null" : String.valueOf(xArr.size())));
+                }
                 double[] x = new double[ai.inputDim];
-                for (int k = 0; k < x.length && k < xArr.size(); k++) {
+                for (int k = 0; k < x.length; k++) {
                     x[k] = xArr.get(k).getAsDouble();
                 }
                 double refLat = s.get("ref_lat").getAsDouble();
@@ -194,8 +199,13 @@ public final class SelfCheck {
         for (int v = 0; v < vectors.size(); v++) {
             JsonObject vec = vectors.get(v).getAsJsonObject();
             JsonArray xArr = vec.getAsJsonArray("x");
+            // 与样本侧同样严格:维度不符直接报错,不做补零/截断
+            if (xArr == null || xArr.size() != ai.inputDim) {
+                return Golden.failed("金标准向量 #" + v + " 特征维度不符: 期望 " + ai.inputDim
+                        + ", 实际 " + (xArr == null ? "null" : String.valueOf(xArr.size())));
+            }
             double[] x = new double[ai.inputDim];
-            for (int k = 0; k < x.length && k < xArr.size(); k++) {
+            for (int k = 0; k < x.length; k++) {
                 x[k] = xArr.get(k).getAsDouble();
             }
             JsonArray layers = vec.getAsJsonArray("layers");
