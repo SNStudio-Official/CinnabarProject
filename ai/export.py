@@ -1,22 +1,22 @@
 """权重导出:把训练好的 MLP 与所有特征/缩放参数打包成 Java 可读的 JSON。
 
-导出的 JSON 结构:
+导出的 JSON 结构(括号内为当前模型的实际取值):
 {
   "schema_version": 1,
   "model": {
     "name": "EpicenterPredictorMLP",
     "version": "1.0.0",
-    "input_dim": 24,
-    "hidden_sizes": [64, 64],
+    "input_dim": 36,                 # 12 个台站 × 3 特征
+    "hidden_sizes": [96, 96],
     "output_dim": 3,
     "activation": "relu",
-    "n_params": 5955,
+    "n_params": 13155,
     "scales": {
-      "dist_scale_km": 250.0,   # 距离特征缩放
-      "time_scale_s": 60.0,     # 时间特征缩放
-      "out_dist_scale_km": 250.0, # 输出位置缩放
-      "depth_scale_km": 700.0,  # 输出深度缩放
-      "max_stations": 8,        # 使用的最早台站数
+      "dist_scale_km": 250.0,        # 距离特征缩放
+      "time_scale_s": 60.0,          # 时间特征缩放
+      "out_dist_scale_km": 250.0,    # 输出位置缩放
+      "depth_scale_km": 700.0,       # 输出深度缩放
+      "max_stations": 12,            # 使用的最早到时台站数
       "km_per_deg_lat": 110.574,
       "km_per_deg_lon": 111.320
     },
@@ -24,7 +24,11 @@
     "training": {...}
   }
 }
-Java 端(globalquake.core.ai.EpicenterAI)按同样的顺序计算特征并逐层推理。
+
+产物写入 config.MODEL_JSON(ai/model_weights/epicenter_model.json)。Java 端
+(net.globalquake.ai.EpicenterAI)从 classpath 资源 ai/epicenter_model.json 读取,
+所以导出后需复制到 bin/Cinnabar/ai/epicenter_model.json 才会被客户端加载。
+Java 端按与 features.py 相同的顺序计算特征并逐层推理。
 """
 from __future__ import annotations
 

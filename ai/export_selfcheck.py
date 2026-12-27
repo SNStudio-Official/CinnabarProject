@@ -8,6 +8,9 @@
 
 Java 端按 export.py/features.py/train.py 完全相同的公式反归一化并计算 km 误差,
 结果应与这里的 Python 基准几乎一致(浮点误差 <1km),以此证明 Java 推理正确。
+
+产物写入 config.MODEL_DIR(ai/model_weights/selfcheck_samples.json),需复制到
+bin/Cinnabar/ai/selfcheck_samples.json 供 Java 端(classpath 资源)自检。
 """
 from __future__ import annotations
 
@@ -20,7 +23,6 @@ import config
 from features import build_features, decode_output
 from generator import DataGenerator
 from model import MLP, load_weights
-from model import MLP as _MLP  # noqa: F811
 
 N_SELFCHECK = 1500
 SELFCHECK_SEED = config.DATA_SEED + 2

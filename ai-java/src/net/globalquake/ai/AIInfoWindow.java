@@ -23,8 +23,8 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.RenderingHints;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 
 /**
  * AI 模型信息窗口（独立 JFrame）。
@@ -78,18 +78,20 @@ public final class AIInfoWindow extends JFrame {
         buildUi();
         wireEvents();
         refresh();
-        addWindowListener(new WindowAdapter() {
+        addComponentListener(new ComponentAdapter() {
             @Override
-            public void windowOpened(WindowEvent e) {
+            public void componentShown(ComponentEvent e) {
+                refresh();      // 显示瞬间先刷新一次,之后由定时器跟进
                 timer.start();
             }
 
             @Override
-            public void windowClosed(WindowEvent e) {
+            public void componentHidden(ComponentEvent e) {
+                // HIDE_ON_CLOSE 只隐藏不销毁窗口,必须在此停止定时器;
+                // 否则窗口隐藏后仍每 800ms 重建 HTML 文本并重绘直方图
                 timer.stop();
             }
         });
-        timer.start();
     }
 
     private void buildUi() {

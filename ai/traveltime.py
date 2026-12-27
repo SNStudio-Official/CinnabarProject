@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from config import MAX_DEPTH_KM, MAX_DIST_DEG, TRAVEL_TABLE_NPY, TT_DEPTH_STEP, TT_DIST_STEP
+from config import MAX_DEPTH_KM, MAX_DIST_DEG, TT_DEPTH_STEP, TT_DIST_STEP
 
 # 浅源走时二次项系数
 _A = 15.0575   # s / deg

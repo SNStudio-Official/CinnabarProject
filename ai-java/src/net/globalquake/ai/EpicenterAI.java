@@ -73,6 +73,31 @@ public final class EpicenterAI {
         this.weights = toDouble3(model.getAsJsonArray("weights"));
         this.biases = toDouble2(model.getAsJsonArray("biases"));
 
+        // 加载期结构校验:层数/维度与元信息不一致时立即失败,避免推理时静默算错或数组越界
+        if (weights.length != hiddenSizes.length + 1 || biases.length != weights.length) {
+            throw new IllegalStateException("模型层数不一致: weights=" + weights.length
+                    + ", biases=" + biases.length + ", hidden_sizes=" + hiddenSizes.length);
+        }
+        int layerIn = inputDim;
+        for (int l = 0; l < weights.length; l++) {
+            double[][] w = weights[l];
+            int layerOut = biases[l].length;
+            int firstRow = w.length > 0 ? w[0].length : -1;
+            if (w.length != layerIn || firstRow != layerOut) {
+                throw new IllegalStateException("模型第 " + l + " 层维度不一致: 期望 "
+                        + layerIn + "x" + layerOut + ", 实际 " + w.length + "x" + firstRow);
+            }
+            for (double[] row : w) {
+                if (row.length != layerOut) {
+                    throw new IllegalStateException("模型第 " + l + " 层权重行长度不一致");
+                }
+            }
+            layerIn = layerOut;
+        }
+        if (layerIn != outputDim) {
+            throw new IllegalStateException("模型输出维度不一致: weights=" + layerIn + ", output_dim=" + outputDim);
+        }
+
         JsonObject sc = model.getAsJsonObject("scales");
         this.distScaleKm = sc.get("dist_scale_km").getAsDouble();
         this.timeScaleS = sc.get("time_scale_s").getAsDouble();
@@ -156,26 +181,30 @@ public final class EpicenterAI {
      * @return 长度为 {@link #outputDim} 的归一化输出 [东向偏移, 北向偏移, 深度]
      */
     public double[] forward(double[] x) {
+        if (x == null || x.length != inputDim) {
+            throw new IllegalArgumentException("特征维度不符: 期望 " + inputDim
+                    + ", 实际 " + (x == null ? "null" : x.length));
+        }
         double[] h = x;
         int layers = weights.length;
         for (int l = 0; l < layers; l++) {
             double[][] w = weights[l];      // [in][out]
             double[] b = biases[l];         // [out]
             int inDim = w.length;
-            int outDim = b.length;
-            double[] next = new double[outDim];
+            int outLen = b.length;
+            double[] next = new double[outLen];
             for (int k = 0; k < inDim; k++) {
                 double hk = h[k];
                 if (hk == 0.0) {
                     continue;
                 }
                 double[] wk = w[k];
-                for (int j = 0; j < outDim; j++) {
+                for (int j = 0; j < outLen; j++) {
                     next[j] += hk * wk[j];
                 }
             }
             boolean hidden = (l < layers - 1);
-            for (int j = 0; j < outDim; j++) {
+            for (int j = 0; j < outLen; j++) {
                 double v = next[j] + b[j];
                 if (hidden) {
                     v = Math.max(v, 0.0);   // ReLU

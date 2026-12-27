@@ -1,3 +1,7 @@
 .DS_Store
 __pycache__/
 *.pyc
+
+# 运行期状态与日志，不应提交。
+# 注：data/ 下已有 63 个文件被历史提交跟踪，需执行 `git rm -r --cached data` 后本规则才会生效。
+data/
