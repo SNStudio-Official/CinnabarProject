@@ -198,13 +198,13 @@ python3 tools/qa/qa_ai_selfcheck.py --python /path/to/venv/bin/python
 git status --short && git rev-parse HEAD
 
 # 1) 若 patch 改了 ai-java 源码，先重编译（必须 Java 22+）
-javac -cp 'libs/*' -d bin/Cinnabar ai-java/src/net/globalquake/ai/*.java
+javac -cp 'bin/Cinnabar:libs/*' -d bin/Cinnabar ai-java/src/net/globalquake/ai/*.java
 
 # 2) 自动检查
 python3 tools/qa/qa_env_check.py
 python3 tools/qa/qa_assets_check.py
-python3 tools/qa/qa_ai_selfcheck.py --python .venv/bin/python   # 无 numpy 可省略 --python
-python3 tools/qa/qa_v01_check.py --python .venv/bin/python      # 无 numpy 时改用 python3；无 Java 会跳过 9.9
+python3 tools/qa/qa_ai_selfcheck.py --baseline ai/model_weights/selfcheck_samples.json --python .venv/bin/python
+python3 tools/qa/qa_v01_check.py --python .venv/bin/python      # 无 numpy 用 python3；无 Java 加 --skip-compiled --no-java
 python3 tools/qa/qa_log_scan.py
 
 # 3) GUI 手工项（启动、地图、菜单、AI 窗口、演示态文案）见第 3 节

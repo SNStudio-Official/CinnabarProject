@@ -1,0 +1,54 @@
+仓库：/tmp/cinnabar-v01-accept
+
+== CSV 表头与内容（cities） ==
+[通过] bin/Cinnabar/cities/geonames_cities.csv（147,043 行）
+       分隔符 ;，必需列 名称/人口/坐标 齐全；人口与坐标全部可解析；国家（中文）覆盖 100.00%（空值 208 行，非中文 0 行）；UTF-8 含 BOM
+[通过] bin/Cinnabar/cities/country-capital-lat-long-population.csv（234 行）
+       表头与程序按列索引解析的 6 列一致；坐标/人口全部合法；国家与首都中文覆盖 100%/100%
+
+== GeoJSON 可解析性与几何结构 ==
+[通过] bin/Cinnabar/polygons/countriesMD.json
+       FeatureCollection 177 要素（MultiPolygon 29 / Polygon 148）；结构完整，抽样 400 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/polygons/countriesHD.json
+       FeatureCollection 242 要素（MultiPolygon 119 / Polygon 123）；结构完整，抽样 400 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/polygons/countriesUHD.json
+       FeatureCollection 257 要素（MultiPolygon 150 / Polygon 107）；结构完整，抽样 400 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/polygons_converted/hawaii-countries.geojson
+       FeatureCollection 5 要素（MultiPolygon 2 / Polygon 3）；结构完整，抽样 248 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/polygons_converted/AK-02-alaska-counties.geojson
+       FeatureCollection 29 要素（MultiPolygon 13 / Polygon 16）；结构完整，抽样 400 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/polygons_converted/italy_provinces.geojson
+       FeatureCollection 113 要素（MultiPolygon 13 / Polygon 100）；结构完整，抽样 400 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/polygons_converted/jp-prefectures.geojson
+       FeatureCollection 47 要素（MultiPolygon 30 / Polygon 17）；结构完整，抽样 400 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/polygons_converted/new-zealand-districts.geojson
+       FeatureCollection 73 要素（MultiPolygon 14 / Polygon 59）；结构完整，抽样 400 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/polygons_converted/us-albers.geojson
+       FeatureCollection 51 要素（MultiPolygon 21 / Polygon 30）；结构完整，抽样 400 个坐标均在合法经纬度范围内
+[通过] bin/Cinnabar/faults/gem_active_faults_harmonized.geojson
+       FeatureCollection 13,696 要素（LineString 13696）；结构完整，抽样 2000 个坐标均在合法经纬度范围内
+
+== 字体内部家族名与中文字形 ==
+[通过] bin/Cinnabar/fonts/DejaVuSans.ttf
+       家族 Noto Sans CJK SC / Regular；含 中/震/级 字形；CFF 轮廓；文件名沿用旧名（README 已说明），以内部 name 表为准
+[通过] bin/Cinnabar/fonts/DejaVuSans-Bold.ttf
+       家族 Noto Sans CJK SC / Bold；含 中/震/级 字形；CFF 轮廓；文件名沿用旧名（README 已说明），以内部 name 表为准
+
+== 走时表与 AI 资产 ==
+[通过] bin/Cinnabar/travel_table/travel_table.dat
+       Java 序列化的 TauPTravelTable，速度模型 ak135，14.9MB
+[通过] bin/Cinnabar/ai/epicenter_model.json
+       36→96→96→3，3 层权重/偏置形状正确，n_params=13,155；缩放参数与 ai/config.py、ai/features.py 一致；权重均为有限浮点
+[通过] bin/Cinnabar/ai/selfcheck_samples.json
+       1,500 条样本，x 维度 36，seed=20260833；Python 基准：中位 49.83km / 均值 88.04km / P90 225.10km / 深度中位 79.11km；13 条经度略超 180°（合成数据未回卷，已知特性）
+[警告] bin/Cinnabar/version.properties
+       版本号仍是未替换的 Maven 占位符 @project.version@。
+       当前未发现 class 引用该文件，风险低；发布前建议确认界面版本号来源。
+
+== 部署副本一致性 ==
+[失败] AI 部署副本一致性
+       epicenter_model.json 不一致：训练产物 e1c029dc2aca… / 部署副本 05aaf8e655c2…（客户端会使用 bin 下的旧副本）
+       selfcheck_samples.json 不一致：训练产物 95a634a0423a… / 部署副本 61bee251306f…（客户端会使用 bin 下的旧副本）
+
+Cinnabar 资源一致性检查 汇总：通过 17，失败 1，警告 1，未验证 0
+结论：存在失败项，发布前必须修复。

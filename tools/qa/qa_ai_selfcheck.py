@@ -234,6 +234,11 @@ def main() -> int:
     )
     parser.add_argument("--timeout", type=int, default=600, help="导出超时秒数")
     parser.add_argument("--keep-temp", action="store_true", help="失败排查时保留临时目录")
+    parser.add_argument(
+        "--baseline",
+        default=None,
+        help="基准文件（默认 bin/Cinnabar/ai/selfcheck_samples.json；v0.1 可传 ai/model_weights/selfcheck_samples.json）",
+    )
     args = parser.parse_args()
 
     root = Path(args.repo).resolve()
@@ -249,7 +254,12 @@ def main() -> int:
         rep.fail("Python 解释器", f"不存在或不可执行：{args.python}")
         return rep.finish()
 
-    repo_baseline = static_check(rep, root / "bin/Cinnabar/ai/selfcheck_samples.json")
+    baseline_path = root / "bin/Cinnabar/ai/selfcheck_samples.json"
+    if args.baseline:
+        baseline_path = Path(args.baseline)
+        if not baseline_path.is_absolute():
+            baseline_path = root / baseline_path
+    repo_baseline = static_check(rep, baseline_path)
 
     rep.section("依赖检查")
     version, error = numpy_version(args.python)

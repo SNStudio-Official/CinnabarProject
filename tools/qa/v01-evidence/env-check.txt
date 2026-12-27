@@ -1,0 +1,62 @@
+仓库：/tmp/cinnabar-v01-accept
+
+== Java 运行时 ==
+[通过] AI 启动类 AILauncher.class
+       class major 66（编译目标 Java 22）
+[通过] java 运行时
+       Java 22（/tmp/jdk22/bin/java），满足 Java 22+
+[通过] javac 编译器
+       javac 22（/tmp/jdk22/bin/javac）
+
+== Python 与依赖 ==
+[通过] Python 解释器
+       3.13.5（/tmp/qa-venv/bin/python）
+[通过] numpy 依赖
+       numpy 2.5.3
+
+== 关键数据资产 ==
+[通过] polygons（国界多边形）（3/3 齐全）
+       countriesMD.json 1.9MB，countriesHD.json 4.2MB，countriesUHD.json 20.5MB
+[通过] polygons_converted（区域边界）（6/6 齐全）
+       hawaii-countries.geojson 41.3KB，AK-02-alaska-counties.geojson 166.4KB，italy_provinces.geojson 944.5KB，jp-prefectures.geojson 687.4KB
+[通过] cities（城市与首都）（2/2 齐全）
+       geonames_cities.csv 26.9MB，country-capital-lat-long-population.csv 12.4KB
+[通过] faults（活动断层）（1/1 齐全）
+       gem_active_faults_harmonized.geojson 8.8MB
+[通过] fonts（界面字体）（2/2 齐全）
+       DejaVuSans.ttf 15.7MB，DejaVuSans-Bold.ttf 16.2MB
+[通过] sounds（提示音）（11/11 齐全）
+       countdown.wav 76.7KB，eew_warning.wav 88.2KB，felt.wav 269.0KB，felt_strong.wav 88.2KB
+[通过] travel_table（走时表）（1/1 齐全）
+       travel_table.dat 14.9MB
+[通过] ai（模型权重与自检样本）（2/2 齐全）
+       epicenter_model.json 279.8KB，selfcheck_samples.json 652.2KB
+[通过] 界面资源（logo/scales）（4/4 齐全）
+       logo.png 199.7KB，text-logo.png 11.2KB，icon-512.png 198.8KB，pgaScale3.png 233B
+
+== 依赖与编译产物 ==
+[通过] libs/*.jar
+       16 个 jar 均可读；关键依赖 gson/opencsv/commons-math3/geojson-jackson/jackson-databind/tinylog 齐全
+[通过] AI 编译产物
+       7 个源文件均有 class（另含 9 个内部类），class major 66（Java 22）
+[通过] 原程序主类 Main.class
+       class major 61（Java 17）
+
+== 启动入口与运行期目录 ==
+[通过] run.sh 启动入口
+       已通过 AILauncher 包装启动原主类
+[通过] run.sh 可执行权限
+       已具备执行权限
+[通过] data/ 可写
+       可创建临时文件（运行期状态与日志写入正常）
+
+== 仓库卫生（信息性） ==
+[警告] data/ 已被 Git 跟踪
+       63 个运行期文件入库（日志/设置/EULA 状态），与"data/ 为运行期状态、不应提交"的边界不符。
+       建议（需仓库管理员执行）：git rm -r --cached data && echo 'data/' >> .gitignore
+[警告] 备份文件入库
+       发现 .bak 备份被跟踪：bin/Cinnabar/faults/gem_active_faults_harmonized.geojson.bak、bin/Cinnabar/net/globalquake/client/h/c/a.class.bak
+       占用仓库体积，建议确认后移除。
+
+Cinnabar 环境与启动前检查 汇总：通过 20，失败 0，警告 2，未验证 0
+结论：无失败项；警告项需人工确认（见上）。

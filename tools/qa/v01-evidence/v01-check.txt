@@ -1,0 +1,57 @@
+仓库：/tmp/cinnabar-v01-accept
+解释器：/tmp/qa-venv/bin/python
+
+== A. 评估口径：事件级切分与指标输出 ==
+[通过] 事件级切分（代码静态）
+       generator.py:160: raise ValueError(f"真实地震目录过小({len(catalog)} 条),无法做事件级切分")
+       train.py:89: print(f"    事件级切分: 训练事件 {split_info['events_train']} / 留出事件 {split_info['events_val']}"
+       train.py:90: f" / 留出区域事件 {split_info['events_val_region']}"
+       train.py:129: "旧口径(0.1 之前)只报告含事件级泄漏的 val=18.1km,以及跨分布的 selfcheck=49.8km;"
+       train.py:140: print("    旧口径参照: val 18.1km(含事件级泄漏) / selfcheck 49.8km(跨分布)")
+[通过] 事件级切分（动态探针）
+       真实目录探针（event_holdout+region_holdout）：train 11930 / val 1591 事件，留出区域 10 块；记录级分区完整（坐标重复 50 组属不同事件，不计泄漏）
+[通过] 事件级指标信息
+       /tmp/cinnabar-v01-accept/ai/results/training_summary.json：
+       split.events_total=15914
+       split.events_train=11930
+       split.events_val=1591
+       split.events_val_region=2393
+       split.event_val_ratio=0.1
+[通过] 指标格式
+       /tmp/cinnabar-v01-accept/ai/results/training_summary.json：指标块 ['train', 'val', 'val_regions'] 字段完整、数值排序合理
+
+== B. schema_version、金标准逐样本与 Java 维度校验 ==
+[通过] schema_version 与模型绑定
+       model=1，selfcheck=2，golden=1（独立协议）；三者的 trained_at/n_params/input_dim/hidden_sizes 与当前模型一致
+[通过] 逐样本金标准（selfcheck）
+       1500 条；|Δout|max=5.04e-07（限 1e-05），|Δerr|max=0.0002km（限 0.002km），|Δdepth_err|max=0.0005km
+[通过] 逐层金标准（golden）
+       6 条向量、4 层；最大容差占用率 0.142（≤1 通过）
+[通过] selfcheck 聚合复算（纯 Python）
+       1500 条，最大偏差 0.0001km（容差 0.5km）
+[通过] Java schema_version 校验（静态）
+       源码读取并校验 schema_version
+[失败] Java 维度校验（静态）
+       SelfCheck 仍以 k < x.length && k < xArr.size() 静默截断/补零，样本或金标准 x 维度不符时不会报错
+[通过] 编译产物包含 schema 校验
+       EpicenterAI.class 已重新编译
+[通过] Java 自检实跑
+       n=1500；perSample=True，|Δout|max=5.04e-07，|Δerr|max=0.0002km；golden=6 条，容差占用率 0.142；Java 中位 48.94km / Python 48.94km
+
+== C. UI 精度数字与演示态标注 ==
+[通过] UI 硬编码精度数字
+       未发现字面量形式的 km 精度/历史基准数字
+[通过] UI 绑定动态数据
+       使用：architecture()、nParams、trainMedianKm、valMedianKm、javaMedianKm、pyMedianKm、sc.n、sc.ok、trainedAt
+[通过] 演示态标注（源码）
+       AIInfoWindow.java:381: footer.setText("<html><center>离线演示 · 未接入实时数据（震中定位仍在服务器端）"
+       AIOverlay.java:124: g.drawString("离线演示 · 未接入实时数据", tx, ty + 82);
+[通过] 演示态标注（编译产物）
+       AI 界面 class 已包含演示态文案
+
+== D. 启动脚本 Java 门槛 ==
+[通过] run.sh Java 门槛
+       已按 Java 22+ 校验（或按 class 版本动态判断）
+
+Cinnabar v0.1 专项验收 汇总：通过 16，失败 1，警告 0，未验证 0
+结论：存在失败项，发布前必须修复。

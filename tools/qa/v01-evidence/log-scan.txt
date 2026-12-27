@@ -1,0 +1,17 @@
+仓库：/tmp/cinnabar-v01-accept
+
+== 日志来源 ==
+[通过] 日志文件
+       /tmp/cinnabar-v01-accept/data/logs/gq-errors/latest.log（15.7KB）
+       /tmp/cinnabar-v01-accept/data/logs/gq-info/latest.log（25.2KB）
+
+== 扫描结果 ==
+[通过] 扫描行数
+       413 行
+[通过] 允许项（离线网络异常，不计失败）
+       离线：官方域名解析失败 163 条；离线：服务器连接被断开 4 条；离线：连接超时 102 条
+[通过] 可疑异常
+       未发现离线网络异常以外的 ERROR/WARN/Exception；类版本、资源加载、字体与 AI 初始化均无异常记录。
+
+Cinnabar 运行日志扫描 汇总：通过 4，失败 0，警告 0，未验证 0
+结论：全部检查通过。

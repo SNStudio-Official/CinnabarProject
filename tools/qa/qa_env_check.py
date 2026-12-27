@@ -129,8 +129,7 @@ def check_java(rep: Report, root: Path) -> None:
             "java 运行时",
             "PATH 中未找到 java。\n"
             f"实际需要 Java {required}+（由 AILauncher.class major 推算）；\n"
-            "已知隐患：run.sh 只校验 >=17，安装 Java 17–21 会被放行，"
-            "但启动 AILauncher 时会抛 UnsupportedClassVersionError。",
+            "run.sh 会按 class 主版本校验，低于要求的 JVM 应拒绝启动。",
         )
     else:
         try:
@@ -289,7 +288,7 @@ def check_libs(rep: Report, root: Path) -> None:
             rep.fail(
                 "AI 编译产物",
                 f"{len(sources)} 个源文件缺少对应 class：" + "、".join(missing_cls)
-                + "\n重新编译：javac -cp 'libs/*' -d bin/Cinnabar "
+                + "\n重新编译：javac -cp 'bin/Cinnabar:libs/*' -d bin/Cinnabar "
                 "ai-java/src/net/globalquake/ai/*.java",
             )
         elif invalid:

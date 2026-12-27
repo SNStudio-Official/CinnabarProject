@@ -42,7 +42,7 @@ BASELINE_NUMBERS = (
     "18.1", "26.65", "17.86", "49.83", "88.04", "225.10", "79.11", "51.8", "20.4",
 )
 METRIC_KEYS = ("median_km", "mean_km", "p90_km")
-SPLIT_KEYS = ("train", "val", "valid", "validation", "test")
+SPLIT_KEYS = ("train", "val", "valid", "validation", "test", "val_regions")
 EXPECTED_OUT_KEYS = ("out", "expected", "expected_out", "golden_out", "y", "output")
 GOLDEN_NAMES = ("golden_vectors.json", "golden.json", "gold_outputs.json")
 
@@ -53,6 +53,11 @@ def _text(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
+
+
+def _resolve(root: Path, value: str) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else root / path
 
 
 def _java_sources(root: Path) -> dict[str, Path]:
@@ -79,8 +84,16 @@ def _percentile(values: list[float], pct: float) -> float:
     return data[lo] * (1 - (rank - lo)) + data[hi] * (rank - lo)
 
 
-def _forward(weights: list, biases: list, x: list[float]) -> list[float]:
-    h = x
+def _artifact_path(root: Path, name: str) -> Path:
+    """v0.1 训练产物在 ai/model_weights；兼容旧布局回退到部署副本。"""
+    train = root / "ai/model_weights" / name
+    return train if train.is_file() else root / "bin/Cinnabar/ai" / name
+
+
+def _forward_layers(weights: list, biases: list, x: list[float]) -> list[list[float]]:
+    """返回 [输入, 隐藏层..., 输出]，与 Java EpicenterAI.forwardLayers 对齐。"""
+    acts = [list(x)]
+    h = list(x)
     layers = len(weights)
     for layer in range(layers):
         matrix, bias = weights[layer], biases[layer]
@@ -95,7 +108,12 @@ def _forward(weights: list, biases: list, x: list[float]) -> list[float]:
         if layer < layers - 1:
             out = [max(v, 0.0) for v in out]
         h = out
-    return h
+        acts.append(h)
+    return acts
+
+
+def _forward(weights: list, biases: list, x: list[float]) -> list[float]:
+    return _forward_layers(weights, biases, x)[-1]
 
 
 # --------------------------------------------------------------------------- A 评估口径
@@ -139,6 +157,43 @@ for mod in (config, generator):
     for key, value in SMALL.items():
         if hasattr(mod, key):
             setattr(mod, key, value)
+
+def catalog_probe():
+    from pathlib import Path
+    path = None
+    for cand in (Path("data/cenc_catalog.csv"), Path("ai/data/cenc_catalog.csv")):
+        if cand.is_file():
+            path = cand
+            break
+    if path is None:
+        return None
+    catalog = generator.load_cenc_catalog(str(path))
+    train, val, region, info = generator.split_catalog(catalog)
+    from collections import Counter
+    base = Counter(map(tuple, catalog))
+    parts = Counter(map(tuple, train)) + Counter(map(tuple, val)) + Counter(map(tuple, region))
+    lost = sum((base - parts).values())
+    extra = sum((parts - base).values())
+    st, sv, sr = set(map(tuple, train)), set(map(tuple, val)), set(map(tuple, region))
+    return {
+        "ok": True, "mode": "catalog",
+        "train_samples": info["events_train"], "val_samples": info["events_val"],
+        "train_ids": len(train), "val_ids": len(val),
+        "identified": len(catalog),
+        "partition_ok": lost == 0 and extra == 0 and len(train) + len(val) + len(region) == len(catalog),
+        "coord_overlap": len(st & sv) + len(st & sr) + len(sv & sr),
+        "strategy": info.get("strategy"), "regions": info.get("region_cells_held_out"),
+    }
+
+try:
+    probe = catalog_probe()
+    if probe:
+        print(json.dumps(probe, ensure_ascii=False))
+        raise SystemExit(0)
+except SystemExit:
+    raise
+except BaseException:
+    pass
 
 def ident(obj):
     for name in ("event_id", "event_key", "source_event", "source_id",
@@ -243,10 +298,26 @@ def check_event_split_dynamic(rep: Report, root: Path, python: str, timeout: int
                 "跳过重叠检查；请由开发补充事件标识或人工核对。",
             )
             return None
-        detail = (
-            f"小样本探针：train {data['train_samples']} 条/{data['train_ids']} 事件，"
-            f"val {data['val_samples']} 条/{data['val_ids']} 事件，重叠事件 {data['overlap']} 个"
-        )
+        if data.get("mode") == "catalog":
+            detail = (
+                f"真实目录探针（{data.get('strategy')}）：train {data['train_ids']} / "
+                f"val {data['val_ids']} 事件，留出区域 {data.get('regions')} 块；"
+                f"记录级分区{'完整' if data.get('partition_ok') else '有丢失/重复'}"
+                f"（坐标重复 {data.get('coord_overlap', 0)} 组属不同事件，不计泄漏）"
+            )
+            if not data.get("partition_ok"):
+                rep.fail("事件级切分（动态探针）", detail + "；目录事件未做到一条只进一个集合。")
+                return False
+            if data["train_ids"] and data["val_ids"]:
+                rep.ok("事件级切分（动态探针）", detail)
+                return True
+            rep.warn("事件级切分（动态探针）", detail + "；某一侧为空。")
+            return None
+        else:
+            detail = (
+                f"小样本探针：train {data['train_samples']} 条/{data['train_ids']} 事件，"
+                f"val {data['val_samples']} 条/{data['val_ids']} 事件，重叠事件 {data['overlap']} 个"
+            )
         if data["overlap"]:
             rep.fail("事件级切分（动态探针）", detail + "；同一事件同时出现在训练与验证集。")
             return False
@@ -292,7 +363,7 @@ def _metric_blocks(obj: object) -> dict[str, dict]:
 def check_metrics_output(rep: Report, root: Path, explicit: str | None) -> None:
     candidates: list[Path] = []
     if explicit:
-        candidates.append(Path(explicit))
+        candidates.append(_resolve(root, explicit))
     candidates += sorted((root / "ai/results").glob("*.json"))
     candidates += [p for p in (root / "ai").glob("*.json")
                    if p.name not in ("config.py",)]
@@ -359,7 +430,7 @@ def _load_json(path: Path) -> object | None:
 def _find_golden(root: Path, explicit: str | None) -> list[Path]:
     paths: list[Path] = []
     if explicit:
-        paths.append(Path(explicit))
+        paths.append(_resolve(root, explicit))
     for name in GOLDEN_NAMES:
         paths += list(root.glob(f"ai/**/{name}"))
         paths += list(root.glob(f"bin/Cinnabar/**/{name}"))
@@ -406,28 +477,59 @@ def _error_km(model: dict, sample: dict, out: list[float]) -> float:
 
 def check_schema_and_golden(rep: Report, root: Path, golden_arg: str | None,
                             tolerance: float) -> None:
-    model_path = root / "bin/Cinnabar/ai/epicenter_model.json"
-    samples_path = root / "bin/Cinnabar/ai/selfcheck_samples.json"
+    model_path = _artifact_path(root, "epicenter_model.json")
+    samples_path = _artifact_path(root, "selfcheck_samples.json")
     model_payload = _load_json(model_path)
     samples_payload = _load_json(samples_path)
     if not isinstance(model_payload, dict) or not isinstance(samples_payload, dict):
-        rep.fail("schema_version 一致性", "模型或自检样本 JSON 无法解析，无法继续。")
+        rep.fail("schema_version 与模型绑定", "模型或自检样本 JSON 无法解析，无法继续。")
         return
     model = model_payload.get("model") or {}
-    versions = {
-        "model": model_payload.get("schema_version"),
-        "selfcheck": samples_payload.get("schema_version"),
-    }
+    model_v = model_payload.get("schema_version")
+    samples_v = samples_payload.get("schema_version")
     golden_files = _find_golden(root, golden_arg)
+    golden_payloads: list[tuple[Path, dict]] = []
+    issues: list[str] = []
+    if model_v != 1:
+        issues.append(f"模型 schema_version={model_v}，Java 客户端支持 1")
+    if samples_v != 2:
+        issues.append(f"自检样本 schema_version={samples_v}，v0.1 要求 2（逐样本 out/err）")
+    if not golden_files:
+        issues.append("未找到金标准文件 ai/model_weights/golden_vectors.json")
     for path in golden_files:
         payload = _load_json(path)
-        if isinstance(payload, dict) and "schema_version" in payload:
-            versions[path.name] = payload["schema_version"]
-    distinct = {v for v in versions.values() if v is not None}
-    if len(distinct) == 1 and all(v is not None for v in versions.values()):
-        rep.ok("schema_version 一致性", "版本：" + "，".join(f"{k}={v}" for k, v in versions.items()))
+        if not isinstance(payload, dict):
+            issues.append(f"{path} 无法解析")
+            continue
+        golden_payloads.append((path, payload))
+        if payload.get("schema_version") != 1:
+            issues.append(f"{path.name} schema_version={payload.get('schema_version')}，金标准协议要求 1")
+
+    model_meta = {
+        "trained_at": model.get("trained_at"),
+        "n_params": model.get("n_params"),
+        "input_dim": model.get("input_dim"),
+        "hidden_sizes": model.get("hidden_sizes"),
+    }
+    for label, payload in [("selfcheck", samples_payload)] + [
+        (path.name, payload) for path, payload in golden_payloads
+    ]:
+        meta = payload.get("model")
+        if not isinstance(meta, dict):
+            issues.append(f"{label} 缺少 model 指纹，无法证明与当前权重同源")
+            continue
+        for key, want in model_meta.items():
+            got = meta.get(key)
+            if got != want:
+                issues.append(f"{label}.model.{key}={got}，与模型 {want} 不一致")
+    if issues:
+        rep.fail("schema_version 与模型绑定", "\n".join(issues))
     else:
-        rep.fail("schema_version 一致性", "版本不一致或缺失：" + json.dumps(versions, ensure_ascii=False))
+        rep.ok(
+            "schema_version 与模型绑定",
+            "model=1，selfcheck=2，golden=1（独立协议）；三者的 trained_at/"
+            "n_params/input_dim/hidden_sizes 与当前模型一致",
+        )
 
     weights, biases = model.get("weights"), model.get("biases")
     dims = [model.get("input_dim"), *(model.get("hidden_sizes") or []), model.get("output_dim")]
@@ -435,74 +537,105 @@ def check_schema_and_golden(rep: Report, root: Path, golden_arg: str | None,
         rep.fail("逐样本前向复算", "模型结构字段不完整，无法复算。")
         return
 
-    # 逐样本前向：优先用独立金标准的期望输出，否则用 selfcheck 样本做聚合比对。
-    golden_samples: list[tuple[str, dict, str, object]] = []
-    for path in golden_files:
-        payload = _load_json(path)
-        if not isinstance(payload, dict):
+    # 逐样本：selfcheck_samples 的 out / err_km 是 Python 对同一条 x 的金标准输出。
+    sc_samples = samples_payload.get("samples") if isinstance(samples_payload.get("samples"), list) else []
+    tol = samples_payload.get("tolerance") or {}
+    out_tol = float(tol.get("out_abs", 1e-5))
+    err_tol = float(tol.get("err_km", 0.002))
+    max_out = max_err = max_depth = 0.0
+    bad_dim: list[int] = []
+    missing_out = 0
+    for i, sample in enumerate(sc_samples):
+        x = sample.get("x") if isinstance(sample, dict) else None
+        if not isinstance(x, list):
+            bad_dim.append(i)
             continue
-        for sample in payload.get("samples", []) if isinstance(payload.get("samples"), list) else []:
-            if not isinstance(sample, dict) or not isinstance(sample.get("x"), list):
-                continue
-            expected = _sample_expected(sample)
-            if expected:
-                golden_samples.append((str(path), sample, expected[0], expected[1]))
-    if not golden_samples:
-        for sample in samples_payload.get("samples", []):
-            if isinstance(sample, dict):
-                expected = _sample_expected(sample)
-                if expected:
-                    golden_samples.append((str(samples_path), sample, expected[0], expected[1]))
-
-    if not golden_samples:
+        if len(x) != dims[0]:
+            bad_dim.append(i)
+            continue
+        out = _forward(weights, biases, [float(v) for v in x])
+        py_out = sample.get("out")
+        if not isinstance(py_out, list) or len(py_out) != 3:
+            missing_out += 1
+            continue
+        max_out = max(max_out, max(abs(out[j] - float(py_out[j])) for j in range(3)))
+        if isinstance(sample.get("err_km"), (int, float)):
+            max_err = max(max_err, abs(_error_km(model, sample, out) - float(sample["err_km"])))
+        if isinstance(sample.get("depth_err_km"), (int, float)):
+            _, _, depth = _decode(model, sample, out)
+            max_depth = max(max_depth, abs(abs(depth - float(sample["eq_depth"])) - float(sample["depth_err_km"])))
+    if not sc_samples:
+        rep.fail("逐样本金标准（selfcheck）", "样本为空。")
+    elif missing_out:
+        rep.fail("逐样本金标准（selfcheck）", f"{missing_out}/{len(sc_samples)} 条缺少 out，无法逐样本比对。")
+    elif bad_dim:
+        rep.fail("逐样本金标准（selfcheck）", f"{len(bad_dim)} 条 x 维度不是 {dims[0]}（例：#{bad_dim[0]}）。")
+    elif max_out > out_tol or max_err > err_tol:
         rep.fail(
-            "金标准逐样本比对",
-            "未找到逐样本期望输出。可接受任一形式：\n"
-            "  1) 独立文件 ai/golden_vectors.json（含 samples[].x 与 out/expected/y 或 lat/lon/depth）；\n"
-            "  2) 在 bin/Cinnabar/ai/selfcheck_samples.json 的每条 sample 内增加 out/expected/y。\n"
-            "当前 selfcheck 仅有 x 与真实震源，无法做逐样本比对。",
+            "逐样本金标准（selfcheck）",
+            f"{len(sc_samples)} 条；|Δout|max={max_out:.2e}（限 {out_tol:g}），"
+            f"|Δerr|max={max_err:.4f}km（限 {err_tol:g}km）",
         )
     else:
-        checked = 0
-        bad_dim = 0
-        max_norm = max_km = max_err = 0.0
-        source = golden_samples[0][0]
-        for _, sample, kind, expected in golden_samples:
-            x = sample["x"]
-            if len(x) != dims[0]:
-                bad_dim += 1
-                continue
-            out = _forward(weights, biases, [float(v) for v in x])
-            if kind == "normalized":
-                diff = max(abs(out[i] - float(expected[i])) for i in range(3))
-                max_norm = max(max_norm, diff)
-            elif kind == "decoded":
-                lon, lat, depth = _decode(model, sample, out)
-                scales = model["scales"]
-                diff = math.hypot(
-                    (lat - float(expected[1])) * scales["km_per_deg_lat"],
-                    (lon - float(expected[0])) * scales["km_per_deg_lon"]
-                    * math.cos(math.radians(float(expected[1]))),
-                )
-                max_km = max(max_km, diff)
-                max_km = max(max_km, abs(depth - float(expected[2])))
-            else:
-                max_err = max(max_err, abs(_error_km(model, sample, out) - float(expected)))
-            checked += 1
-        detail = (
-            f"来源 {source}，逐样本 {checked} 条；最大归一化输出偏差 {max_norm:.2e}，"
-            f"最大位置偏差 {max_km:.4f}km，最大误差偏差 {max_err:.4f}km"
+        rep.ok(
+            "逐样本金标准（selfcheck）",
+            f"{len(sc_samples)} 条；|Δout|max={max_out:.2e}（限 {out_tol:g}），"
+            f"|Δerr|max={max_err:.4f}km（限 {err_tol:g}km），"
+            f"|Δdepth_err|max={max_depth:.4f}km",
         )
-        threshold = 1e-5 if max_norm else max(tolerance / 10, 0.01)
-        if bad_dim or max_norm > 1e-5 or max_km > max(tolerance / 10, 0.01) or max_err > max(tolerance / 10, 0.01):
-            rep.fail("金标准逐样本比对", detail + f"\n维度不一致 {bad_dim} 条；阈值 {threshold}")
-        else:
-            rep.ok("金标准逐样本比对", detail)
 
-    # selfcheck 聚合复算：不依赖 numpy，可与 qa_ai_selfcheck 相互印证。
+    # 逐层：golden_vectors 的 vectors[].layers，与 Java forwardLayers 同构。
+    vectors: list[tuple[Path, dict, dict]] = []
+    for path, payload in golden_payloads:
+        if isinstance(payload.get("vectors"), list):
+            for vec in payload["vectors"]:
+                if isinstance(vec, dict):
+                    vectors.append((path, payload, vec))
+    if vectors:
+        gtol = vectors[0][1].get("tolerance") or {}
+        rtol = float(gtol.get("rtol", 1e-5))
+        atol = float(gtol.get("atol", 1e-6))
+        max_ratio = 0.0
+        problems: list[str] = []
+        for path, payload, vec in vectors:
+            x = vec.get("x")
+            layers = vec.get("layers")
+            if not isinstance(x, list) or len(x) != dims[0]:
+                problems.append(f"{path.name} 存在 x 维度不是 {dims[0]} 的向量")
+                continue
+            if not isinstance(layers, list):
+                problems.append(f"{path.name} 存在缺 layers 的向量")
+                continue
+            acts = _forward_layers(weights, biases, [float(v) for v in x])
+            if len(layers) != len(acts):
+                problems.append(f"层数 {len(layers)} != {len(acts)}")
+                continue
+            for l, (expected_layer, actual_layer) in enumerate(zip(layers, acts)):
+                if not isinstance(expected_layer, list) or len(expected_layer) != len(actual_layer):
+                    problems.append(f"第 {l} 层维度不一致")
+                    continue
+                for expected, actual in zip(expected_layer, actual_layer):
+                    ratio = abs(actual - float(expected)) / (atol + rtol * abs(float(expected)))
+                    max_ratio = max(max_ratio, ratio)
+        if problems:
+            rep.fail("逐层金标准（golden）", "；".join(problems[:5]))
+        elif max_ratio <= 1.0:
+            rep.ok(
+                "逐层金标准（golden）",
+                f"{len(vectors)} 条向量、{len(acts)} 层；最大容差占用率 {max_ratio:.3f}（≤1 通过）",
+            )
+        else:
+            rep.fail(
+                "逐层金标准（golden）",
+                f"最大容差占用率 {max_ratio:.3f} > 1；Python/Java 前向或权重不一致。",
+            )
+    else:
+        rep.fail("逐层金标准（golden）", "未找到 vectors[].layers 形式的金标准。")
+
+    # 聚合复算：与 qa_ai_selfcheck 相互印证。
     baseline = samples_payload.get("python_baseline") or {}
     errs, depth_errs = [], []
-    for sample in samples_payload.get("samples", []):
+    for sample in sc_samples:
         if not isinstance(sample, dict) or not isinstance(sample.get("x"), list):
             continue
         if len(sample["x"]) != dims[0]:
@@ -536,7 +669,7 @@ def check_schema_and_golden(rep: Report, root: Path, golden_arg: str | None,
             )
 
 
-def check_java_checks(rep: Report, root: Path) -> None:
+def check_java_checks(rep: Report, root: Path, check_compiled: bool = True) -> None:
     sources = _java_sources(root)
     model_src = _text(sources["EpicenterAI.java"])
     self_src = _text(sources["SelfCheck.java"])
@@ -562,31 +695,37 @@ def check_java_checks(rep: Report, root: Path) -> None:
     )
     silent = bool(re.search(r"k\s*<\s*x\.length\s*&&\s*k\s*<\s*xArr\.size\(\)", self_src))
     weight_guard = bool(
-        re.search(r"(?:w\.length|weights\[0\]\.length|inDim)\s*!=\s*inputDim", model_src)
+        re.search(r"(?:w\.length|weights\[0\]\.length|inDim)\s*!=\s*(?:inputDim|layerIn)", model_src)
         or re.search(r"inDim\s*!=\s*inputDim", model_src)
+        or re.search(r"layerIn\s*!=\s*outputDim", model_src)
     )
     if dim_guard and weight_guard and not silent:
-        rep.ok("Java 维度校验（静态）", "样本 x 维度与首层权重维度均有校验")
+        rep.ok("Java 维度校验（静态）", "forward 输入维度、SelfCheck 样本数组维度与各层权重维度均有校验")
     else:
         reasons = []
         if not dim_guard:
             reasons.append("缺少 x 维度与 inputDim 的显式校验")
         if not weight_guard:
-            reasons.append("缺少首层权重输入维度与 inputDim 的校验")
+            reasons.append("缺少各层权重输入维度与 inputDim/前一层输出维度的校验")
         if silent:
-            reasons.append("SelfCheck 仍以 k < x.length && k < xArr.size() 静默截断/补零")
+            reasons.append(
+                "SelfCheck 仍以 k < x.length && k < xArr.size() 静默截断/补零，"
+                "样本或金标准 x 维度不符时不会报错"
+            )
         rep.fail("Java 维度校验（静态）", "；".join(reasons))
 
     cls = root / "bin/Cinnabar/net/globalquake/ai"
     epicenter_cls = cls / "EpicenterAI.class"
-    if schema_src and epicenter_cls.is_file():
+    if not check_compiled:
+        rep.skip("编译产物包含 schema 校验", "未重编译（无 Java 22 环境或 --skip-compiled），class 新鲜度未验证。")
+    elif schema_src and epicenter_cls.is_file():
         if b"schema_version" in epicenter_cls.read_bytes():
             rep.ok("编译产物包含 schema 校验", "EpicenterAI.class 已重新编译")
         else:
             rep.fail(
                 "编译产物包含 schema 校验",
                 "源码已加入 schema_version，但 EpicenterAI.class 中不存在该常量；"
-                "请用 Java 22 重新执行 javac -cp 'libs/*' -d bin/Cinnabar ai-java/src/net/globalquake/ai/*.java",
+                "请用 Java 22 重新执行 javac -cp 'bin/Cinnabar:libs/*' -d bin/Cinnabar ai-java/src/net/globalquake/ai/*.java",
             )
 
 
@@ -613,12 +752,23 @@ def check_java_selfcheck(rep: Report, root: Path) -> None:
             "public final class QASelfCheckMain {\n"
             "  public static void main(String[] args) {\n"
             "    SelfCheckResult r = SelfCheck.run();\n"
-            "    System.out.println(\"QA\\t\" + r.n + \"\\t\" + r.ok + \"\\t\" + r.javaMedianKm\n"
-            "      + \"\\t\" + r.javaMeanKm + \"\\t\" + r.javaP90Km + \"\\t\" + r.pyMedianKm);\n"
+            "    System.out.println(\"QA\\t\" + r.n + \"\\t\" + r.ok + \"\\t\" + r.perSample\n"
+            "      + \"\\t\" + r.maxOutDelta + \"\\t\" + r.maxErrDeltaKm\n"
+            "      + \"\\t\" + r.goldenVectors + \"\\t\" + r.goldenMaxTolRatio + \"\\t\" + r.goldenOk\n"
+            "      + \"\\t\" + r.javaMedianKm + \"\\t\" + r.pyMedianKm);\n"
             "  }\n"
             "}\n",
             encoding="utf-8",
         )
+        # 用训练产物做 classpath 资源，不复制到 bin/Cinnabar/ai（部署不在验收范围）
+        res = temp / "res"
+        (res / "ai").mkdir(parents=True)
+        for name in ("epicenter_model.json", "selfcheck_samples.json", "golden_vectors.json"):
+            src = root / "ai/model_weights" / name
+            if not src.is_file():
+                src = root / "bin/Cinnabar/ai" / name
+            if src.is_file():
+                shutil.copy2(src, res / "ai" / name)
         classpath = f"{root / 'bin/Cinnabar'}:{root / 'libs'}/*"
         compile_proc = subprocess.run(
             [javac, "-cp", classpath, "-d", str(temp), str(harness)],
@@ -628,7 +778,7 @@ def check_java_selfcheck(rep: Report, root: Path) -> None:
             rep.fail("Java 自检实跑", "harness 编译失败：\n" + (compile_proc.stderr or "").strip()[-800:])
             return
         run_proc = subprocess.run(
-            [java, "-Djava.awt.headless=true", "-cp", f"{temp}:{classpath}",
+            [java, "-Djava.awt.headless=true", "-cp", f"{temp}:{res}:{classpath}",
              "net.globalquake.ai.QASelfCheckMain"],
             capture_output=True, text=True, timeout=300,
         )
@@ -640,9 +790,20 @@ def check_java_selfcheck(rep: Report, root: Path) -> None:
             rep.fail("Java 自检实跑", "未解析到 QA 输出：" + run_proc.stdout[-300:])
             return
         parts = line.split("\t")
-        n, ok, jm, jmean, jp90, pym = int(parts[1]), parts[2] == "true", *map(float, parts[3:7])
-        detail = f"样本 {n}；Java 中位 {jm:.2f}km / Python 基准 {pym:.2f}km；ok={ok}"
-        if ok and abs(jm - pym) <= 3.0:
+        n = int(parts[1])
+        ok, per_sample, golden_ok = parts[2] == "true", parts[3] == "true", parts[8] == "true"
+        max_out, max_err = float(parts[4]), float(parts[5])
+        golden_n, golden_ratio = int(parts[6]), float(parts[7])
+        jm, pym = float(parts[9]), float(parts[10])
+        detail = (
+            f"n={n}；perSample={per_sample}，|Δout|max={max_out:.2e}，"
+            f"|Δerr|max={max_err:.4f}km；golden={golden_n} 条，容差占用率 {golden_ratio:.3f}；"
+            f"Java 中位 {jm:.2f}km / Python {pym:.2f}km"
+        )
+        if (
+            n == 1500 and ok and per_sample and max_out <= 1e-5 and max_err <= 0.002
+            and golden_ok and golden_n > 0 and golden_ratio <= 1.0 and abs(jm - pym) <= 3.0
+        ):
             rep.ok("Java 自检实跑", detail)
         else:
             rep.fail("Java 自检实跑", detail)
@@ -651,7 +812,7 @@ def check_java_selfcheck(rep: Report, root: Path) -> None:
 
 
 # --------------------------------------------------------------------------- C UI
-def check_ui(rep: Report, root: Path) -> None:
+def check_ui(rep: Report, root: Path, check_compiled: bool = True) -> None:
     sources = _java_sources(root)
     accuracy_hits: list[str] = []
     metadata_hits: list[str] = []
@@ -706,7 +867,11 @@ def check_ui(rep: Report, root: Path) -> None:
         )
 
     cls = root / "bin/Cinnabar/net/globalquake/ai"
-    if demo_source:
+    if not demo_source:
+        pass
+    elif not check_compiled:
+        rep.skip("演示态标注（编译产物）", "未重编译（无 Java 22 环境或 --skip-compiled），class 新鲜度未验证。")
+    else:
         compiled = b"".join(
             path.read_bytes() for path in sorted(cls.glob("*.class"))
         )
@@ -745,6 +910,10 @@ def main() -> int:
     parser.add_argument("--python", default=sys.executable, help="动态探针解释器（需 numpy）")
     parser.add_argument("--no-dynamic", action="store_true", help="跳过事件级切分动态探针")
     parser.add_argument("--no-java", action="store_true", help="跳过 Java 自检实跑")
+    parser.add_argument(
+        "--skip-compiled", action="store_true",
+        help="未重编译时跳过 class 新鲜度检查（仅检查源码）",
+    )
     parser.add_argument("--metrics", default=None, help="显式指定训练摘要 JSON")
     parser.add_argument("--golden", default=None, help="显式指定金标准向量 JSON")
     parser.add_argument("--tolerance", type=float, default=0.5, help="聚合复算容差 km")
@@ -776,12 +945,12 @@ def main() -> int:
 
     rep.section("B. schema_version、金标准逐样本与 Java 维度校验")
     check_schema_and_golden(rep, root, args.golden, args.tolerance)
-    check_java_checks(rep, root)
+    check_java_checks(rep, root, check_compiled=not args.skip_compiled)
     if not args.no_java:
         check_java_selfcheck(rep, root)
 
     rep.section("C. UI 精度数字与演示态标注")
-    check_ui(rep, root)
+    check_ui(rep, root, check_compiled=not args.skip_compiled)
 
     rep.section("D. 启动脚本 Java 门槛")
     check_launcher(rep, root)

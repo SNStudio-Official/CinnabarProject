@@ -59,14 +59,14 @@ git diff HEAD -- data bin/Cinnabar | head -50
 
 - patch 不应改 `bin/Cinnabar/net/globalquake`（除 `ai/` 编译产物）、`libs/*.jar`、生成资产的内容。
 - 若 patch 改了 `ai-java/src/**`：必须重新编译，否则运行的是旧 class（见 2.4）。
-- 若 patch 改了 `ai/config.py`、特征或模型：必须带**重新导出**的 `ai/model_weights/*.json` 与 `bin/Cinnabar/ai/*.json`；`qa_assets_check.py` 会校验两处哈希与 scales 一致。
+- 若 patch 改了 `ai/config.py`、特征或模型：必须带**重新导出**的 `ai/model_weights/*.json`；本次 v0.1 验收按任务约定不执行 `bin/Cinnabar/ai` 部署，发布前再同步并由 `qa_assets_check.py` 校验两处哈希一致。
 
 ### 2.4 重编译 AI 类（Java 22+）
 
 ```bash
 java -version        # 必须 >=22
 javac -version       # 必须 >=22
-javac -cp 'libs/*' -d bin/Cinnabar ai-java/src/net/globalquake/ai/*.java
+javac -cp 'bin/Cinnabar:libs/*' -d bin/Cinnabar ai-java/src/net/globalquake/ai/*.java
 ```
 
 验证：`qa_env_check.py` 显示 7 个源文件均有 class、class major 66；`qa_v01_check.py` 的“编译产物包含 schema 校验”“演示态标注（编译产物）”通过。
@@ -76,11 +76,14 @@ javac -cp 'libs/*' -d bin/Cinnabar ai-java/src/net/globalquake/ai/*.java
 ```bash
 python3 tools/qa/qa_env_check.py
 python3 tools/qa/qa_assets_check.py
-python3 tools/qa/qa_ai_selfcheck.py --python .venv/bin/python
+python3 tools/qa/qa_ai_selfcheck.py --baseline ai/model_weights/selfcheck_samples.json --python .venv/bin/python
 python3 tools/qa/qa_v01_check.py --python .venv/bin/python
 python3 tools/qa/qa_log_scan.py
 ./run.sh        # GUI 手工项见 SMOKE_CHECKLIST 第 3 节
 ```
+
+> 未重编译（无 Java 22）时给 `qa_v01_check.py` 加 `--skip-compiled`，并把 class 新鲜度与 Java 自检标为未验证。
+> `qa_v01_check.py` 优先读取 `ai/model_weights` 训练产物；`qa_ai_selfcheck.py` 用 `--baseline` 指定同源基准。部署副本一致性仍由 `qa_assets_check.py` 检查。
 
 退码约定：`qa_v01_check.py` 0=无失败、1=有失败；`qa_ai_selfcheck.py` 2=缺 numpy 未实测；`qa_log_scan.py` 2=无日志。**自动通过不等于可发布**，GUI 与在线项仍需人工。
 
@@ -102,14 +105,12 @@ python3 tools/qa/qa_log_scan.py
 
 ### 3.2 schema_version 与金标准
 
-- `bin/Cinnabar/ai/epicenter_model.json`、`bin/Cinnabar/ai/selfcheck_samples.json` 及金标准文件的 `schema_version` 必须一致。
-- 金标准逐样本，接受任一：
-  1. 独立文件 `ai/golden_vectors.json`（或 `*golden*.json`），`samples[].x` + `out/expected/y`（3 维归一化输出）；
-  2. 同一文件 `samples[].x` + `lat/lon/depth`（解码后坐标）；
-  3. 同一文件 `samples[].x` + `err_km`；
-  4. 在 `selfcheck_samples.json` 每条样本内加 `out/expected/y`。
-- 判定：逐样本最大归一化偏差 ≤1e-5（或位置/误差偏差 ≤0.05km）。
-- 无逐样本期望值 → **失败**；只有聚合基准 → 额外做纯 Python 1500 条前向复算，五项指标偏差 ≤0.5km。
+- 模型 `ai/model_weights/epicenter_model.json`：`schema_version=1`（Java 客户端支持）。
+- 自检样本 `ai/model_weights/selfcheck_samples.json`：v0.1 起 `schema_version=2`，每条样本含 `out`（3 维归一化输出）与 `err_km`，并与模型 `trained_at/n_params/input_dim/hidden_sizes` 绑定。
+- 金标准 `ai/model_weights/golden_vectors.json`：独立协议 `schema_version=1`；`vectors[].x` + `vectors[].layers`（与 `EpicenterAI.forwardLayers` 同构的逐层激活），`tolerance.rtol/atol` 由文件声明。
+- 三者版本**不要求相同**（模型/样本=1/2，金标准=1），但各自必须在支持范围内，且 `model` 指纹一致。
+- 旧格式兼容：`samples[].x` + `out/expected/y`、`lat/lon/depth` 或 `err_km` 也接受。
+- 判定：自检样本 `|Δout|≤1e-5`、`|Δerr|≤0.002km`；金标准逐层容差占用率 ≤1；聚合指标偏差 ≤0.5km。
 
 ### 3.3 Java 校验与实跑
 
