@@ -1,0 +1,23 @@
+patch SHA256: 56dc4d1b8e214fbfb1c3df191d891b7ed5205b01d4e062beb05d41bc994c8067
+clone: /tmp/cinnabar-v01-accept2 @ 361310e77a46b29eaa0baadcf250315ad402ede8
+
+===== valid
+ok=true
+n=1500 perSample=true goldenOk=true goldenSkipped=false
+message=逐样本 |Δout|max=5.04e-07(限 1e-05), |Δerr|max=0.0002km(限 0.002km); 逐层金标准 6 条通过(最大容差占用 0.14)
+
+===== missing-x
+ok=false
+n=0 perSample=false goldenOk=false goldenSkipped=true
+message=样本 #0 特征维度不符: 期望 36, 实际 null
+
+===== sample35
+ok=false
+n=0 perSample=false goldenOk=false goldenSkipped=true
+message=样本 #0 特征维度不符: 期望 36, 实际 35
+
+===== golden30
+ok=false
+n=1500 perSample=true goldenOk=false goldenSkipped=false
+message=逐样本 |Δout|max=5.04e-07(限 1e-05), |Δerr|max=0.0002km(限 0.002km); 金标准向量 #0 特征维度不符: 期望 36, 实际 30
+

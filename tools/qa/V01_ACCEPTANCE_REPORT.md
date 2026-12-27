@@ -1,3 +1,5 @@
+> **已被 [V01_ACCEPTANCE_REPORT_R2.md](V01_ACCEPTANCE_REPORT_R2.md) 取代**：本报告针对旧 patch `c74e959a…`，P2 已在 `56dc4d1b…` 修复并复验通过；保留本文件作为问题记录。
+
 # Cinnabar v0.1 独立验收报告
 
 ## 0. 结论
